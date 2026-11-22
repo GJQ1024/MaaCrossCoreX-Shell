@@ -741,9 +741,13 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
             StartTask();
     }
 
+    /// <summary>P-132：最近一次 StartTask 是否被设备门禁拦下（命令行自启据此以退出码 3 结束）。</summary>
+    public bool DeviceGateBlockedLastStart { get; private set; }
+
     public void StartTask()
     {
         using var _ = BeginUiLogScope("StartTask");
+        DeviceGateBlockedLastStart = false;
         LoggerHelper.UserAction("启动任务", $"{DescribeCurrentSelection()}, {Processor.DescribeAdbConnectionTarget()}, {DescribeSelectedTasks()}",
             operation: "StartTask", instanceId: Processor.InstanceId, instanceName: InstanceName);
 
@@ -763,15 +767,21 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
         }
 
         var beforeTask = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.BeforeTask, "None");
-        var skipDeviceCheck = beforeTask.Contains("StartupSoftware", StringComparison.OrdinalIgnoreCase)
-            || Instances.ConnectSettingsUserControlModel.AutoDetectOnConnectionFailed
-            || HasApplicablePreTask()
-            || PlatformControllerFactory.CanInitializeWithoutDevice;
+        // P-132：设备门禁只由「这个控制器是否真的需要一台在线设备」决定。
+        // 删掉了 HasApplicablePreTask() 与 AutoDetectOnConnectionFailed 的短路：interface.json 的 pretask
+        // 不声明 controller/resource 时恒为 true，曾把这段守卫变成永远进不来的死代码。
+        var needsDeviceTarget = NeedsDeviceTarget();
+        // StartupSoftware 是用户显式选择的「先起软件、再连设备」：此刻设备本来就还没出现，
+        // 门禁推迟到 MaaProcessor 的 W9 兜底（软件启动 + 自动检测之后）执行，不会漏掉。
+        var deferDeviceGateUntilSoftwareStarts = needsDeviceTarget
+            && beforeTask.Contains("StartupSoftware", StringComparison.OrdinalIgnoreCase);
 
-        if (!skipDeviceCheck)
+        if (!PlatformControllerFactory.CanInitializeWithoutDevice
+            && CurrentController != MaaControllerTypes.PlayCover)
         {
-            if (CurrentController != MaaControllerTypes.PlayCover && CurrentDevice == null)
+            if (CurrentDevice == null && !deferDeviceGateUntilSoftwareStarts)
             {
+                DeviceGateBlockedLastStart = true;
                 ToastHelper.Warn(LangKeys.CannotStart.ToLocalization(), LangKeys.DeviceNotSelected.ToLocalization());
                 LogStartBlocked("启动任务被拒绝：未选择连接目标");
                 return;
@@ -781,6 +791,7 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
                 && CurrentDevice is AdbDeviceInfo adbInfo
                 && string.IsNullOrWhiteSpace(adbInfo.AdbSerial))
             {
+                DeviceGateBlockedLastStart = true;
                 ToastHelper.Warn(LangKeys.CannotStart.ToLocalization(), LangKeys.AdbAddressEmpty.ToLocalization());
                 LogStartBlocked("启动任务被拒绝：ADB 序列号为空");
                 return;
@@ -825,18 +836,182 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
         if (PlatformControllerFactory.CanInitializeWithoutDevice && Processor.MaaTasker?.Controller == null)
             LoggerHelper.Info("平台控制器尚未初始化，将在任务启动时自动创建。");
 
+        // P-132：所有起跑入口（手动 / 全局启动 / 命令行自启）都经过这里。
+        if (needsDeviceTarget && !deferDeviceGateUntilSoftwareStarts && !EnsureDeviceTargetConfirmed())
+            return;
+
         Processor.Start();
     }
 
-    private bool HasApplicablePreTask()
+    // ===== P-132 设备门禁 =====
+
+    /// <summary>P-132：该控制器是否真的需要一台已确认在线的设备才能启动。</summary>
+    public bool NeedsDeviceTarget() =>
+        CurrentController == MaaControllerTypes.Adb && !PlatformControllerFactory.CanInitializeWithoutDevice;
+
+    /// <summary>
+    /// P-132：确认本次要连的目标已经出现在最近一次真实 adb 扫描结果里。
+    /// 只有「唯一命中」才放行；0 台、多台、尚未扫描全部拒绝（fail-closed，不提供手选旁路）。
+    /// </summary>
+    public bool TryConfirmDeviceTarget(out string reason)
     {
-        var controllerName = GetCurrentControllerName();
-        var resourceName = CurrentResource;
-        return MaaProcessor.Interface?.PreTask?.Any(preTask =>
-            (preTask.Controller is not { Count: > 0 }
-             || preTask.Controller.Any(name => string.Equals(name, controllerName, StringComparison.OrdinalIgnoreCase)))
-            && (preTask.Resource is not { Count: > 0 }
-                || preTask.Resource.Any(name => string.Equals(name, resourceName, StringComparison.OrdinalIgnoreCase)))) == true;
+        reason = string.Empty;
+        if (!NeedsDeviceTarget())
+            return true;
+
+        var saved = GetPreferredAdbTarget();
+        if (saved == null || string.IsNullOrWhiteSpace(saved.AdbSerial))
+        {
+            reason = LangKeys.DeviceNotSelected.ToLocalization();
+            LoggerHelper.Warning($"设备门禁：未选择连接目标 | {DescribeCurrentSelection()}");
+            return false;
+        }
+
+        // P-132：扫描证据有保鲜期。用户中途关掉模拟器时，旧结果不能继续当「在线」用。
+        if (IsLastAdbScanExpired())
+        {
+            LoggerHelper.Info($"设备门禁：上次扫描已超过 {AdbScanMaxAge.TotalSeconds:0} 秒，重新检测后再判定");
+            // AutoDetectDevice 是同步的，内部会重新发布 _lastAdbScan；取消异常（OperationCanceledException）照常向上抛。
+            AutoDetectDevice(CancellationToken.None, showToast: false);
+        }
+
+        var scanned = GetLastAdbScan();
+        if (scanned == null)
+        {
+            reason = LangKeys.DeviceGateNotDetectedYet.ToLocalization();
+            LoggerHelper.Warning($"设备门禁：尚未完成设备检测 | {DescribeCurrentSelection()}");
+            return false;
+        }
+
+        var useFingerprint = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.UseFingerprintMatching, true);
+        var gate = DeviceTargetGate.Resolve(ToGateTarget(saved), scanned.Select(ToGateTarget).ToList(), useFingerprint);
+        if (gate.Status == DeviceGateStatus.Online)
+        {
+            PublishConfirmedDevice(gate.Device!.Value, scanned);
+            return true;
+        }
+
+        reason = gate.Status switch
+        {
+            DeviceGateStatus.Ambiguous => string.Format(
+                LangKeys.DeviceGateAmbiguous.ToLocalization(),
+                gate.Candidates.Count,
+                DeviceTargetGate.DescribeCandidates(gate.Candidates)),
+            DeviceGateStatus.NoMatch => string.Format(
+                LangKeys.DeviceGateOffline.ToLocalization(),
+                DescribeAdbDeviceInfo(saved)),
+            _ => LangKeys.DeviceGateNoMatch.ToLocalization()
+        };
+        LoggerHelper.Warning($"设备门禁：目标未确认在线（{gate.Status}）| {DescribeCurrentSelection()} | {reason}");
+        return false;
+    }
+
+    private bool EnsureDeviceTargetConfirmed()
+    {
+        if (TryConfirmDeviceTarget(out var reason))
+            return true;
+
+        DeviceGateBlockedLastStart = true;
+        ToastHelper.Warn(LangKeys.CannotStart.ToLocalization(), reason);
+        LogStartBlocked(reason);
+        return false;
+    }
+
+    /// <summary>门禁放行后把扫描结果里的真实设备设为当前目标（绝不回填保存的离线快照）。</summary>
+    private void PublishConfirmedDevice(DeviceGateTarget confirmed, IReadOnlyList<AdbDeviceInfo> scanned)
+    {
+        var device = FindScannedAdbDevice(scanned, confirmed);
+        if (device == null)
+            return;
+        if (CurrentDevice is AdbDeviceInfo current
+            && string.Equals(current.AdbSerial, device.AdbSerial, StringComparison.Ordinal)
+            && string.Equals(current.AdbPath, device.AdbPath, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        LoggerHelper.Info($"设备门禁：确认目标在线，切换到本次扫描到的设备 {DescribeAdbDeviceInfo(device)}");
+        CurrentDevice = device;
+    }
+
+    private static AdbDeviceInfo? FindScannedAdbDevice(IEnumerable<AdbDeviceInfo> devices, DeviceGateTarget target) =>
+        devices.FirstOrDefault(device =>
+            string.Equals(device.AdbSerial, target.AdbSerial, StringComparison.Ordinal)
+            && string.Equals(device.AdbPath, target.AdbPath, StringComparison.OrdinalIgnoreCase));
+
+    private DeviceGateTarget ToGateTarget(AdbDeviceInfo device) =>
+        DeviceTargetGate.Create(
+            device.Name,
+            device.AdbPath,
+            device.AdbSerial,
+            TryGetIndexFromConfig(device.Config, out var index) ? index : -1);
+
+    private void LogDeviceGateFailure(DeviceGateResult result, string context)
+    {
+        var detail = result.Status switch
+        {
+            DeviceGateStatus.Ambiguous => string.Format(
+                LangKeys.DeviceGateAmbiguous.ToLocalization(),
+                result.Candidates.Count,
+                DeviceTargetGate.DescribeCandidates(result.Candidates)),
+            DeviceGateStatus.NoMatch => LangKeys.DeviceGateNoMatch.ToLocalization(),
+            DeviceGateStatus.NoTarget => LangKeys.DeviceNotSelected.ToLocalization(),
+            _ => string.Empty
+        };
+        LoggerHelper.Warning($"设备门禁（{context}）：{result.Status}，未选中任何设备。{detail}");
+    }
+
+    /// <summary>最近一次真实 adb devices 扫描结果（不是「记住的目标」）；null = 本次运行还没扫描过。</summary>
+    private IReadOnlyList<AdbDeviceInfo>? GetLastAdbScan()
+    {
+        lock (_adbScanLock)
+            return _lastAdbScan;
+    }
+
+    private void PublishAdbScan(IReadOnlyList<AdbDeviceInfo> devices)
+    {
+        TaskCompletionSource<bool> signal;
+        lock (_adbScanLock)
+        {
+            _lastAdbScan = devices;
+            _lastAdbScanAtUtc = DateTime.UtcNow;
+            signal = _adbScanSignal;
+            _adbScanSignal = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+        signal.TrySetResult(true);
+    }
+
+    public bool HasCompletedAdbScan => GetLastAdbScan() != null;
+
+    /// <summary>P-132：上次扫描是否已过期（没有扫描过不算过期，由「尚未检测」分支处理）。</summary>
+    private bool IsLastAdbScanExpired()
+    {
+        lock (_adbScanLock)
+        {
+            if (_lastAdbScan == null)
+                return false;
+            return DateTime.UtcNow - _lastAdbScanAtUtc > AdbScanMaxAge;
+        }
+    }
+
+    /// <summary>等待首次 adb 扫描完成（命令行自启等异步路径用）；超时返回 false，不阻塞 UI 线程。</summary>
+    public async Task<bool> WaitForAdbScanAsync(TimeSpan timeout)
+    {
+        Task pending;
+        lock (_adbScanLock)
+        {
+            if (_lastAdbScan != null)
+                return true;
+            pending = _adbScanSignal.Task;
+        }
+
+        try
+        {
+            await pending.WaitAsync(timeout).ConfigureAwait(true);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
     }
 
     public void StopTask(Action? action = null)
@@ -1429,6 +1604,16 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
     // 手动保存目标后，丢弃此前启动的设备检测及其延后执行的 UI 更新。
     private long _manualAdbSelectionVersion;
     private AdbDeviceInfo? _customAdbTarget;
+
+    // P-132 设备门禁：只有「真实扫描过的结果」才有资格确认目标在线。
+    // _lastAdbScan 为 null 表示本次运行还没扫描过（记住的目标/离线快照都不能顶替它）。
+    private readonly object _adbScanLock = new();
+    private IReadOnlyList<AdbDeviceInfo>? _lastAdbScan;
+    private DateTime _lastAdbScanAtUtc;
+    private TaskCompletionSource<bool> _adbScanSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    // P-132：扫描证据有保鲜期。超过这个时长就认为「上次扫描」已不足以证明设备还在。
+    private static readonly TimeSpan AdbScanMaxAge = TimeSpan.FromSeconds(120);
 
     private bool IsCurrentAdbSelectionVersion(long version) =>
         Interlocked.Read(ref _manualAdbSelectionVersion) == version;
@@ -2289,6 +2474,8 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
         }
 
         var devices = MaaProcessor.Toolkit.AdbDevice.Find().ToList();
+        // P-132：发布真实扫描结果，设备门禁只认它（记住的目标/离线快照一律不算已确认）。
+        PublishAdbScan(devices);
         var index = CalculateAdbDeviceIndex(devices, strictLaunchTarget);
         return (new(devices), index);
     }
@@ -2341,20 +2528,35 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
             if (exact != null)
                 return devices.IndexOf(exact);
 
-            var matched = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.UseFingerprintMatching, true)
-                ? FindBestFingerprintMatchedAdbDevice(candidates, target)
-                : null;
-            if (matched != null)
+            var useFingerprint = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.UseFingerprintMatching, true);
+            var gate = DeviceTargetGate.Resolve(ToGateTarget(target), candidates.Select(ToGateTarget).ToList(), useFingerprint);
+            if (gate.Status == DeviceGateStatus.Online && FindScannedAdbDevice(devices, gate.Device!.Value) is { } matched)
                 return devices.IndexOf(matched);
 
-            // Retain the remembered target even for an empty scan; do not persist an unrelated device.
-            devices.Add(target);
-            LoggerHelper.Info($"已保存 ADB 目标暂未发现，保留离线目标：{DescribeAdbDeviceInfo(target)}");
-            return devices.Count - 1;
+            // P-132：0 台 / >=2 台 / 离线一律不选中——旧实现会 devices.Add(target) 伪造一台离线设备并返回它。
+            LogDeviceGateFailure(gate, "自动检测");
+            return -1;
         }
 
         var preferredDeviceIndex = FindPreferredAdbDeviceIndexByLaunchConfig(devices);
-        return preferredDeviceIndex >= 0 ? preferredDeviceIndex : devices.Count > 0 ? 0 : -1;
+        if (preferredDeviceIndex >= 0)
+            return preferredDeviceIndex;
+
+        // P-132：没有保存目标时，只有扫描结果「恰好 1 台」才允许自动选中。
+        // 旧实现 devices.Count > 0 ? 0 : -1 会按列表顺序取第一台，等于猜身份（≥2 台必须先让人选目标）。
+        var autoSelected = DeviceTargetGate.AutoSelect(candidates.Select(ToGateTarget).ToList());
+        if (autoSelected.Status == DeviceGateStatus.Online
+            && FindScannedAdbDevice(devices, autoSelected.Device!.Value) is { } onlyDevice)
+        {
+            return devices.IndexOf(onlyDevice);
+        }
+
+        if (autoSelected.Status == DeviceGateStatus.Ambiguous)
+        {
+            LoggerHelper.Warning($"未选择连接目标，检测到 {autoSelected.Candidates.Count} 台设备，不自动选择（请先选择目标）");
+        }
+
+        return -1;
     }
 
     private static bool IsSameAdbAddress(AdbDeviceInfo device, AdbDeviceInfo target) =>
@@ -2380,30 +2582,6 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
 
         LoggerHelper.Info($"启动参数已指定多开号={targetIndex}，但当前未找到相同多开号的 ADB 设备，将回退到上次连接设备匹配。");
         return -1;
-    }
-
-    private AdbDeviceInfo? FindBestFingerprintMatchedAdbDevice(IEnumerable<AdbDeviceInfo> devices, AdbDeviceInfo savedDevice)
-    {
-        var matchedDevices = devices
-            .Where(device => device.MatchesFingerprint(savedDevice))
-            .ToList();
-
-        LoggerHelper.Info($"按指纹匹配到的设备数量：{matchedDevices.Count}");
-
-        if (matchedDevices.Count == 0)
-        {
-            return null;
-        }
-
-        matchedDevices.Sort((a, b) =>
-        {
-            var aPrefix = a.AdbSerial.Split(':', 2)[0];
-            var bPrefix = b.AdbSerial.Split(':', 2)[0];
-            var prefixCompare = string.Compare(aPrefix, bPrefix, StringComparison.Ordinal);
-            return prefixCompare != 0 ? prefixCompare : string.Compare(a.Name, b.Name, StringComparison.Ordinal);
-        });
-
-        return matchedDevices[0];
     }
 
     private int GetPreferredEmulatorIndexFromLaunchConfig()
@@ -2610,7 +2788,8 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
                     && (GetPreferredEmulatorIndexFromLaunchConfig() >= 0 || _customAdbTarget != null))
                 {
                     // Discovery already resolved the explicit launch index or remembered target,
-                    // including fingerprint recovery and retaining an offline device.
+                    // including fingerprint recovery. P-132: it never retains an offline device,
+                    // so a null selection here means the target is genuinely absent.
                     var selected = index >= 0 && index < devices.Count ? devices[index] as AdbDeviceInfo : null;
 
                     if (selected == null)
@@ -2642,32 +2821,42 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
                 else if (CurrentController == MaaControllerTypes.Adb && GetPreferredAdbTarget() is { } customTarget)
                 {
                     var discovered = devices.OfType<AdbDeviceInfo>().ToList();
-                    var exactMatch = discovered.FirstOrDefault(device =>
-                        string.Equals(device.AdbPath, customTarget.AdbPath, StringComparison.OrdinalIgnoreCase)
-                        && string.Equals(device.AdbSerial, customTarget.AdbSerial, StringComparison.OrdinalIgnoreCase));
-                    var selected = customTarget;
-                    if (exactMatch != null)
+                    var useFingerprint = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.UseFingerprintMatching, true);
+                    var gate = DeviceTargetGate.Resolve(ToGateTarget(customTarget), discovered.Select(ToGateTarget).ToList(), useFingerprint);
+                    var matched = gate.Status == DeviceGateStatus.Online
+                        ? FindScannedAdbDevice(discovered, gate.Device!.Value)
+                        : null;
+
+                    if (matched == null)
                     {
-                        if (_customAdbTarget != null)
-                            devices[devices.IndexOf(exactMatch)] = customTarget;
+                        // P-132：0 台与 >=2 台都不再伪造离线设备、也不再静默取第一台。
+                        // 保存的目标只留在配置里供下次匹配，本轮不产生可跑的 CurrentDevice。
+                        LogDeviceGateFailure(gate, "自动检测");
+                        _customAdbTarget = null;
+                        if (devices.Count == 0)
+                        {
+                            SetEmptyDeviceState();
+                        }
                         else
-                            selected = exactMatch;
+                        {
+                            Devices = devices;
+                            CurrentDevice = null;
+                        }
                     }
                     else
                     {
-                        var fingerprintMatch = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.UseFingerprintMatching, true)
-                            ? FindBestFingerprintMatchedAdbDevice(discovered, customTarget)
-                            : null;
-                        if (fingerprintMatch != null)
-                            selected = fingerprintMatch;
-                        else
-                            devices.Add(customTarget);
-                    }
+                        var selected = matched;
+                        if (_customAdbTarget != null)
+                        {
+                            // 手动指定的参数（输入/截图方式）优先，但身份仍然是扫描确认过的那一台。
+                            devices[devices.IndexOf(matched)] = customTarget;
+                            selected = customTarget;
+                            _customAdbTarget = customTarget;
+                        }
 
-                    if (_customAdbTarget != null)
-                        _customAdbTarget = selected;
-                    Devices = devices;
-                    CurrentDevice = selected;
+                        Devices = devices;
+                        CurrentDevice = selected;
+                    }
                 }
                 else if (devices.Count == 0)
                 {
@@ -3005,11 +3194,13 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
                 try
                 {
                     if (preferredTarget == null)
+                    {
                         SetEmptyDeviceState(MaaControllerTypes.Adb);
+                    }
                     else
                     {
-                        Devices = [preferredTarget];
-                        CurrentDevice = preferredTarget;
+                        // P-132：只把目标留在配置里用于下次匹配，绝不把它当成「本次可跑」的设备发布出去。
+                        LoggerHelper.Info($"已保存 ADB 目标暂未发现，等待扫描确认（不发布离线设备）：{DescribeAdbDeviceInfo(preferredTarget)}");
                     }
                 }
                 finally
@@ -3018,27 +3209,6 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
                 }
             });
             return;
-        }
-
-        // Publish the remembered target before scheduling discovery. The startup connection
-        // queue may otherwise overtake the scan and attempt to connect an empty serial.
-        if (preferredTarget is { } rememberedTarget)
-        {
-            DispatcherHelper.RunOnMainThread(() =>
-            {
-                if (!IsCurrentAdbSelectionVersion(selectionVersion) || CurrentDevice != null)
-                    return;
-                _suppressAutoConnect = true;
-                try
-                {
-                    Devices = [rememberedTarget];
-                    CurrentDevice = rememberedTarget;
-                }
-                finally
-                {
-                    _suppressAutoConnect = false;
-                }
-            });
         }
 
         // Startup, recovery and ordinary refresh all use the same target selection policy.

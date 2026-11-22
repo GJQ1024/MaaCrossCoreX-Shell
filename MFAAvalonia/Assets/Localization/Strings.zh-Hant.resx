@@ -1689,6 +1689,18 @@
     <data name="DeviceNotSelected" xml:space="preserve">
         <value>未選擇裝置，請先選擇裝置</value>
     </data>
+    <data name="DeviceGateNoMatch" xml:space="preserve">
+        <value>找不到可用的連線目標：依指紋比對到 0 台裝置。請確認 MuMu 已啟動、adb devices 能看到目標，再點「重新偵測」。任務未啟動。</value>
+    </data>
+    <data name="DeviceGateAmbiguous" xml:space="preserve">
+        <value>依指紋比對到 {0} 台裝置，身分不唯一，已拒絕啟動：{1}。請只保留目標執行個體後重試。任務未啟動。</value>
+    </data>
+    <data name="DeviceGateNotDetectedYet" xml:space="preserve">
+        <value>裝置尚未完成偵測，任務未啟動。請等偵測完成或點「重新偵測」。</value>
+    </data>
+    <data name="DeviceGateOffline" xml:space="preserve">
+        <value>上次使用的目標 {0} 本次未出現在 adb devices 中，已取消選擇，任務未啟動。</value>
+    </data>
 
     <data name="Preset" xml:space="preserve">
         <value>預設</value>

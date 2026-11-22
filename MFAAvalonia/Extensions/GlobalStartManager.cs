@@ -145,6 +145,13 @@ internal static class GlobalStartManager
                 vm.StartTask();
             });
 
+            if (vm.DeviceGateBlockedLastStart)
+            {
+                // P-132：GUI 全局启动不退出进程，只把这一实例记为失败（门禁文案已由 Toast + LogStartBlocked 给出）。
+                LoggerHelper.Warning($"全局启动：实例 {instanceName} 未通过设备门禁，已跳过任务启动");
+                return GlobalStartResult.Failed;
+            }
+
             return GlobalStartResult.Started;
         }
         catch (Exception ex)

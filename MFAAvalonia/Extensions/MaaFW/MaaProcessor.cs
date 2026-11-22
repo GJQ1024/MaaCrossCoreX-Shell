@@ -1951,6 +1951,20 @@ public class MaaProcessor
             {
                 await Task.Run(() => ViewModel.AutoDetectDevice(token, showToast: false), token);
             }
+
+            // P-132 W9 兜底：pretask / 软件启动之后设备才可能出现（或刚消失），起跑前再确认一次目标在线。
+            // 不确认就复用下面的 pretask 失败路径（红字 + 中止本次任务队列），不再 fail-open 地继续建控制器。
+            if (ViewModel is { } gateViewModel && gateViewModel.NeedsDeviceTarget())
+            {
+                if (!gateViewModel.TryConfirmDeviceTarget(out _))
+                {
+                    // 可能是刚起软件 / 刚连上网络 adb：再扫一次真实设备，避免拿旧快照误拒。
+                    await Task.Run(() => gateViewModel.AutoDetectDevice(token, showToast: false), token);
+                }
+
+                if (!gateViewModel.TryConfirmDeviceTarget(out var gateReason))
+                    throw new InvalidOperationException($"W9 设备门禁：目标未确认在线，已中止本次任务队列：{gateReason}");
+            }
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -4808,10 +4822,91 @@ public class MaaProcessor
                     token.ThrowIfCancellationRequested();
                     // if (task.Tasks != null)
                     //     NodeDictionary = task.Tasks;
-                    return await TryRunTasksAsync(MaaTasker, task.Entry, task.Param, token);
+                    var status = await TryRunTasksAsync(MaaTasker, task.Entry, task.Param, token);
+                    return await SweepToMainInterfaceAsync(task.Entry, status, token);
                 }, task.Count ?? 1, task.SourceItem, task.RunId
             ));
         }
+    }
+
+    /// <summary>
+    /// 队列层收口入口：任一条任务结束（成功/失败）后，先确认设备回到主界面，再交还队列。
+    /// 只改界面状态，不改任务结论：返回值原样透传 <paramref name="status"/>。
+    /// 主界面判定只用「出击 + 邮箱」两处静态锚点，不依赖背景动画冻结，也不在这里加固定等待。
+    /// </summary>
+    private const string MainInterfaceSweepEntry = "通用_回主界面_静态收口";
+
+    /// <summary>主界面静态锚点链首节点（右下「出击」→ 右上「邮箱」），两处都命中才算主界面。</summary>
+    private const string MainInterfaceConfirmEntry = "通用_主界面_出击";
+
+    /// <summary>不需要收口的任务入口：这些任务结束时游戏本就不在主界面（或已关闭）。</summary>
+    private static readonly HashSet<string> MainInterfaceSweepSkipEntries = new(StringComparer.Ordinal)
+    {
+        "关闭游戏",
+    };
+
+    private async Task<MaaJobStatus> SweepToMainInterfaceAsync(string? entry, MaaJobStatus status, CancellationToken token)
+    {
+        if (status == MaaJobStatus.Invalid || string.IsNullOrWhiteSpace(entry))
+            return status;
+        if (token.IsCancellationRequested)
+            return status;
+        if (MainInterfaceSweepSkipEntries.Contains(entry))
+            return status;
+
+        var maa = MaaTasker;
+        if (maa == null)
+            return status;
+
+        try
+        {
+            if (await IsAtMainInterfaceAsync(maa, token))
+            {
+                LoggerHelper.Info($"任务收口：{entry} 结束时已在主界面，跳过回退");
+                return status;
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return status;
+        }
+        catch (Exception ex)
+        {
+            LoggerHelper.Warning($"任务收口：{entry} 主界面快检异常，转完整收口链：{ex.Message}");
+        }
+
+        try
+        {
+            LoggerHelper.Info($"任务收口：{entry} 已结束（{status}），开始确认主界面");
+            var sweepJob = maa.AppendTask(MainInterfaceSweepEntry, "{}");
+            var sweepStatus = await TaskManager.RunTaskAsync(() => sweepJob.Wait(), token,
+                name: "任务收口", catchException: true, shouldLog: true);
+            if (sweepStatus == MaaJobStatus.Succeeded)
+                LoggerHelper.Info($"任务收口：{entry} 已回到主界面，继续下一条任务");
+            else
+                LoggerHelper.Warning($"任务收口：{entry} 未能确认主界面（{sweepStatus}），任务原结论保持 {status}");
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return status;
+        }
+        catch (Exception ex)
+        {
+            LoggerHelper.Warning($"任务收口：{entry} 收尾异常（不影响任务结论）：{ex.Message}");
+        }
+
+        return status;
+    }
+
+    /// <summary>
+    /// 主界面快检：跑「通用_主界面_出击 → 通用_主界面_邮箱」锚点链，两处都命中才成功。不点任何东西。
+    /// </summary>
+    private async Task<bool> IsAtMainInterfaceAsync(MaaTasker maa, CancellationToken token)
+    {
+        var job = maa.AppendTask(MainInterfaceConfirmEntry, "{}");
+        var jobStatus = await TaskManager.RunTaskAsync(() => job.Wait(), token,
+            name: "任务收口-主界面快检", catchException: true, shouldLog: false);
+        return jobStatus == MaaJobStatus.Succeeded;
     }
 
     async private Task<MaaJobStatus> TryRunTasksAsync(MaaTasker? maa, string? task, string? param, CancellationToken token)

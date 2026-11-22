@@ -231,7 +231,17 @@ public static class ConfigurationManager
             Directory.CreateDirectory(configDir);
         TryPromoteDefaultConfigTemplate(configDir, defaultConfigPath);
         if (!File.Exists(defaultConfigPath))
-            File.WriteAllText(defaultConfigPath, "{}");
+        {
+            // 走原子写：这一步创建的是用户后续所有配置的落点，半截文件 / 静默失败都会让启动退化成空配置。
+            try
+            {
+                AtomicFileWriter.WriteAllText(defaultConfigPath, "{}");
+            }
+            catch (Exception ex)
+            {
+                LoggerHelper.Error($"创建默认配置文件失败：{Path.GetFileName(defaultConfigPath)}", ex);
+            }
+        }
         if (ConfigName != "Default" && !File.Exists(Path.Combine(configDir, $"mfa_{ConfigName}.json")))
             ConfigName = "Default";
         collection.Add(Current.SetConfig(JsonHelper.LoadConfig("config", new Dictionary<string, object>())));
@@ -294,7 +304,14 @@ public static class ConfigurationManager
             templateConfig.TryGetValue("PresetSettings", out var presetSettings);
             templateConfig.Remove("PresetSettings");
             _templateSettings = new Dictionary<string, object>(templateConfig, StringComparer.OrdinalIgnoreCase);
-            JsonHelper.SaveJson(defaultConfigPath, templateConfig);
+
+            // 先落盘再删模板：写失败就保留模板，下次启动可以重试，用户不会两头都空。
+            if (!JsonHelper.SaveJson(defaultConfigPath, templateConfig))
+            {
+                LoggerHelper.Error(
+                    $"临时预设配置写入失败，保留模板文件以便下次重试：{DefaultConfigTemplateFileName}；原因：{JsonHelper.LastSaveError}");
+                return;
+            }
 
             if (presetSettings is not null)
             {

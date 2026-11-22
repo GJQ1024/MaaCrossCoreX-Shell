@@ -18,6 +18,7 @@
     <Compile Include="../MFAAvalonia/Extensions/MaaFW/MaaControllerScreenshotOptions.cs" Link="MaaControllerScreenshotOptions.cs" />
     <Compile Include="../MFAAvalonia/Helper/AtomicFileWriter.cs" Link="AtomicFileWriter.cs" />
     <Compile Include="../MFAAvalonia/Helper/DownloadStreamCopier.cs" Link="DownloadStreamCopier.cs" />
+    <Compile Include="../MFAAvalonia/Helper/DeviceTargetGate.cs" Link="DeviceTargetGate.cs" />
     <Compile Include="../MFAAvalonia/Helper/TaskManager.cs" Link="TaskManager.cs" />
   </ItemGroup>
 </Project>

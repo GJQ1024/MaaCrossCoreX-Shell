@@ -39,6 +39,12 @@ public static class AppRuntime
 
     public static bool IsNewInstance { get; private set; } = true;
 
+    /// <summary>
+    /// P-132：门禁失败时希望进程以哪个退出码结束（null = 沿用 0）。
+    /// 只在 headless 自启路径设置，GUI 交互启动不退出进程。
+    /// </summary>
+    public static int? RequestedExitCode { get; set; }
+
     public static bool IsAutoStart => Args.ContainsKey("autostart");
 
     public static bool QuitAfterRun => Args.ContainsKey("quit-after-run");

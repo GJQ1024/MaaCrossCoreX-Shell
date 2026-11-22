@@ -1035,8 +1035,25 @@ public partial class RootView : SukiWindow
         DispatcherHelper.RunOnMainThread(async () =>
         {
             await Task.Delay(500);
+            // P-132：命令行自启不等界面的异步设备检测，先触发一次真实扫描并等结果（最多 15s）。
+            // 门禁只认「真实扫描结果」，等不到就按「尚未完成检测」拒绝启动，绝不拿记住的目标顶替。
+            if (viewModel.NeedsDeviceTarget() && !viewModel.HasCompletedAdbScan)
+            {
+                viewModel.TryReadAdbDeviceFromConfig(false, true, true, false);
+                await viewModel.WaitForAdbScanAsync(TimeSpan.FromSeconds(15));
+            }
+
             viewModel.StartTask();
             hasStarted |= viewModel.IsRunning;
+
+            if (quitAfterRun && viewModel.DeviceGateBlockedLastStart)
+            {
+                // P-132：headless 自启被设备门禁拦下 → 退出码 3。
+                // 这里必须显式关停：IsRunning 一直为 false，quit-after-run 的 PropertyChanged 分支不会触发，进程会挂住。
+                AppRuntime.RequestedExitCode = 3;
+                LoggerHelper.Warning($"命令行自启被设备门禁拒绝，进程将以退出码 3 结束（实例 {viewModel.Processor.InstanceId}）");
+                Instances.ShutdownApplication();
+            }
         });
     }
 }

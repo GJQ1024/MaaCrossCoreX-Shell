@@ -200,7 +200,8 @@ public static partial class Instances
         new Thread(() =>
         {
             Thread.Sleep(5000);
-            Environment.Exit(0);
+            // P-132：门禁拒绝时以 3 结束，让编排脚本能区分「设备门禁拒绝」与普通失败。
+            Environment.Exit(AppRuntime.RequestedExitCode ?? 0);
         })
         {
             Name = "MFAAvalonia-ShutdownWatchdog",
@@ -225,7 +226,7 @@ public static partial class Instances
             AppRuntime.ReleaseMutex();
             // 强制退出时，只做最基本的清理，避免卡住
             TryBeforeClosed(true, false);
-            Environment.Exit(0);
+            Environment.Exit(AppRuntime.RequestedExitCode ?? 0);
             return;
         }
 

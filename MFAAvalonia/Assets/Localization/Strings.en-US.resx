@@ -1694,6 +1694,18 @@
     <data name="DeviceNotSelected" xml:space="preserve">
         <value>No device selected. Please select a device first.</value>
     </data>
+    <data name="DeviceGateNoMatch" xml:space="preserve">
+        <value>No usable connection target: fingerprint matching found 0 devices. Make sure MuMu is running and adb devices lists the target, then click "Re-detect". The task was not started.</value>
+    </data>
+    <data name="DeviceGateAmbiguous" xml:space="preserve">
+        <value>Fingerprint matching found {0} devices, so the identity is ambiguous and startup was refused: {1}. Keep only the target instance and retry. The task was not started.</value>
+    </data>
+    <data name="DeviceGateNotDetectedYet" xml:space="preserve">
+        <value>Device detection has not finished yet, so the task was not started. Wait for detection to finish or click "Re-detect".</value>
+    </data>
+    <data name="DeviceGateOffline" xml:space="preserve">
+        <value>The previously used target {0} is not listed by adb devices this time; the selection was cleared and the task was not started.</value>
+    </data>
 
 
     <data name="Preset" xml:space="preserve">

@@ -1705,6 +1705,18 @@
     <data name="DeviceNotSelected" xml:space="preserve">
         <value>未选择设备，请先选择设备</value>
     </data>
+    <data name="DeviceGateNoMatch" xml:space="preserve">
+        <value>未找到可用的连接目标：按指纹匹配到 0 台设备。请确认 MuMu 已启动、adb devices 能看到目标，再点「重新检测」。任务未启动。</value>
+    </data>
+    <data name="DeviceGateAmbiguous" xml:space="preserve">
+        <value>按指纹匹配到 {0} 台设备，身份不唯一，已拒绝启动：{1}。请只保留目标实例后重试。任务未启动。</value>
+    </data>
+    <data name="DeviceGateNotDetectedYet" xml:space="preserve">
+        <value>设备尚未完成检测，任务未启动。请等检测完成或点「重新检测」。</value>
+    </data>
+    <data name="DeviceGateOffline" xml:space="preserve">
+        <value>上次使用的目标 {0} 本次未出现在 adb devices 中，已取消选择，任务未启动。</value>
+    </data>
 
     <data name="Preset" xml:space="preserve">
         <value>预设</value>

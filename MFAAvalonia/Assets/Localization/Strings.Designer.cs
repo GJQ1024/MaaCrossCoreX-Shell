@@ -816,6 +816,42 @@ namespace MFAAvalonia.Assets.Localization {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to 按指纹匹配到 {0} 台设备，身份不唯一，已拒绝启动：{1}。请只保留目标实例后重试。任务未启动。.
+        /// </summary>
+        public static string DeviceGateAmbiguous {
+            get {
+                return ResourceManager.GetString("DeviceGateAmbiguous", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to 未找到可用的连接目标：按指纹匹配到 0 台设备。请确认 MuMu 已启动、adb devices 能看到目标，再点「重新检测」。任务未启动。.
+        /// </summary>
+        public static string DeviceGateNoMatch {
+            get {
+                return ResourceManager.GetString("DeviceGateNoMatch", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to 设备尚未完成检测，任务未启动。请等检测完成或点「重新检测」。.
+        /// </summary>
+        public static string DeviceGateNotDetectedYet {
+            get {
+                return ResourceManager.GetString("DeviceGateNotDetectedYet", resourceCulture);
+            }
+        }
+        
+        /// <summary>
+        ///   Looks up a localized string similar to 上次使用的目标 {0} 本次未出现在 adb devices 中，已取消选择，任务未启动。.
+        /// </summary>
+        public static string DeviceGateOffline {
+            get {
+                return ResourceManager.GetString("DeviceGateOffline", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to 钉钉.
         /// </summary>
         public static string DingTalk {

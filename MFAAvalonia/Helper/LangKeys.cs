@@ -598,6 +598,10 @@ public static class LangKeys
 	public static readonly string ResourceNotSupportController = "ResourceNotSupportController";
 	public static readonly string ResourceNotSelected = "ResourceNotSelected";
 	public static readonly string DeviceNotSelected = "DeviceNotSelected";
+	public static readonly string DeviceGateAmbiguous = "DeviceGateAmbiguous";
+	public static readonly string DeviceGateNoMatch = "DeviceGateNoMatch";
+	public static readonly string DeviceGateNotDetectedYet = "DeviceGateNotDetectedYet";
+	public static readonly string DeviceGateOffline = "DeviceGateOffline";
 	public static readonly string Preset = "Preset";
 	public static readonly string ResourcePresetConfig = "ResourcePresetConfig";
 	public static readonly string UseFingerprintMatching = "UseFingerprintMatching";

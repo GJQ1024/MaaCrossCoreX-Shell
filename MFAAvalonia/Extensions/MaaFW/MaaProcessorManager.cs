@@ -498,11 +498,20 @@ public sealed class MaaProcessorManager
                     defaultConfig.Config[kvp.Key] = kvp.Value;
                 }
 
-                JsonHelper.SaveConfig(
+                var defaultSaved = JsonHelper.SaveConfig(
                     defaultConfig.FileName,
                     defaultConfig.Config,
                     new MaaInterfaceSelectAdvancedConverter(false),
                     new MaaInterfaceSelectOptionConverter(false));
+
+                if (!defaultSaved)
+                {
+                    // 合并结果没落盘就删 mfa_xxx.json = 数据丢失。保留旧文件，下次启动重试。
+                    LoggerHelper.Error(
+                        $"[迁移] 合并到 config.json 失败，已中止迁移并保留 {activeFileName}.json：{JsonHelper.LastSaveError}");
+                    return;
+                }
+
 
                 ConfigurationManager.Current = defaultConfig;
             }
@@ -570,6 +579,9 @@ public sealed class MaaProcessorManager
 
         LoggerHelper.Info($"[迁移] 从 config.json 中提取 {instanceData.Count} 个实例的 scoped keys 到独立文件...");
 
+        // 写入失败的实例：它对应的 Instance.{id}.* key 不能从 config.json 里删
+        var failedInstances = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var (instanceId, data) in instanceData)
         {
             var hasRealInstanceScopedData = data.Keys.Any(key => !string.Equals(key, ConfigurationKeys.InstanceName, StringComparison.Ordinal));
@@ -596,27 +608,59 @@ public sealed class MaaProcessorManager
                     existingData[kvp.Key] = kvp.Value;
             }
 
-            JsonHelper.SaveJson(
+            var instanceSaved = JsonHelper.SaveJson(
                 instanceFilePath,
                 existingData,
                 new MaaInterfaceSelectAdvancedConverter(false),
                 new MaaInterfaceSelectOptionConverter(false));
 
+            if (!instanceSaved)
+            {
+                failedInstances.Add(instanceId);
+                LoggerHelper.Error(
+                    $"[迁移] 写入实例文件失败，已保留 config.json 中的原数据（实例 {instanceId}）：{JsonHelper.LastSaveError}");
+                continue;
+            }
+
             LoggerHelper.Info($"[迁移] 已提取实例 {instanceId} 的配置到独立文件");
         }
 
-        // 从 config.json 中移除已迁移的 scoped keys
+        // 写失败的实例，其 key 必须留在 config.json：此时源数据只存在于内存和 config.json
+        if (failedInstances.Count > 0)
+        {
+            keysToRemove.RemoveAll(key => failedInstances.Any(id =>
+                key.StartsWith($"{prefix}{id}.", StringComparison.OrdinalIgnoreCase)));
+            LoggerHelper.Error(
+                $"[迁移] {failedInstances.Count} 个实例写入失败，已保留其 key 在 config.json（下次启动重试）：{JsonHelper.LastSaveError}");
+        }
+
+        if (keysToRemove.Count == 0) return;
+
+        // 先把要删的 key 备份到内存：回写 config.json 失败时要放回去
+        var removedBackup = new Dictionary<string, object>();
         foreach (var key in keysToRemove)
         {
+            if (config.ContainsKey(key))
+                removedBackup[key] = config[key];
             config.Remove(key);
         }
 
         // 保存清理后的 config.json
-        JsonHelper.SaveConfig(
+        var cleanedSaved = JsonHelper.SaveConfig(
             ConfigurationManager.Current.FileName,
             config,
             new MaaInterfaceSelectAdvancedConverter(false),
             new MaaInterfaceSelectOptionConverter(false));
+
+        if (!cleanedSaved)
+        {
+            // 磁盘上的 config.json 仍是旧内容，把内存改回去，避免内存与磁盘不一致
+            foreach (var kvp in removedBackup)
+                config[kvp.Key] = kvp.Value;
+            LoggerHelper.Error(
+                $"[迁移] 回写 config.json 失败，已回滚内存中的 scoped key 清理（数据未丢失）：{JsonHelper.LastSaveError}");
+            return;
+        }
 
         LoggerHelper.Info("[迁移] 已从 config.json 中清理 scoped keys");
     }
@@ -683,11 +727,19 @@ public sealed class MaaProcessorManager
 
         LoggerHelper.Info($"[迁移] 将 {keysToRemove.Count} 个 plain keys 从 config.json 迁移到 default 实例文件...");
 
-        JsonHelper.SaveJson(
+        // 落到实例文件成功之前，源数据一个 key 都不能删：写失败时 config.json 是唯一副本。
+        var instanceSaved = JsonHelper.SaveJson(
             instanceFilePath,
             existingData,
             new MaaInterfaceSelectAdvancedConverter(false),
             new MaaInterfaceSelectOptionConverter(false));
+
+        if (!instanceSaved)
+        {
+            LoggerHelper.Error(
+                $"[迁移] 写入实例文件失败，已中止迁移并保留 config.json 中的原数据：{Path.GetFileName(instanceFilePath)}；原因：{JsonHelper.LastSaveError}");
+            return;
+        }
 
         // 从 config.json 中移除已迁移的 plain keys
         foreach (var key in keysToRemove)
@@ -695,11 +747,26 @@ public sealed class MaaProcessorManager
             config.Remove(key);
         }
 
-        JsonHelper.SaveConfig(
+        var configSaved = JsonHelper.SaveConfig(
             ConfigurationManager.Current.FileName,
             config,
             new MaaInterfaceSelectAdvancedConverter(false),
             new MaaInterfaceSelectOptionConverter(false));
+
+        if (!configSaved)
+        {
+            // 磁盘上的 config.json 仍是旧内容（含这些 key），把内存也改回去，避免内存与磁盘不一致。
+            // 此时 key 同时存在于实例文件和 config.json，不会丢数据，下次启动会跳过已迁移的 key。
+            foreach (var key in keysToRemove)
+            {
+                if (existingData.TryGetValue(key, out var original))
+                    config[key] = original;
+            }
+
+            LoggerHelper.Error(
+                $"[迁移] 回写 {ConfigurationManager.Current.FileName}.json 失败，已回滚内存中的迁移状态（数据未丢失）：{JsonHelper.LastSaveError}");
+            return;
+        }
 
         LoggerHelper.Info("[迁移] plain keys 迁移完成");
     }
@@ -784,11 +851,19 @@ public sealed class MaaProcessorManager
 
                 // 保存到实例独立文件（使用自定义转换器确保格式正确）
                 var instanceFilePath = Path.Combine(instancesDir, $"{instanceId}.json");
-                JsonHelper.SaveJson(
+                var instanceSaved = JsonHelper.SaveJson(
                     instanceFilePath,
                     instanceData,
                     new MaaInterfaceSelectAdvancedConverter(false),
                     new MaaInterfaceSelectOptionConverter(false));
+
+                if (!instanceSaved)
+                {
+                    // 实例文件没落盘就删旧文件 = 数据丢失。保留旧文件，下次启动重试。
+                    LoggerHelper.Error(
+                        $"[迁移] 写入实例文件失败，已保留旧配置 {fileName}.json（下次启动重试）：{JsonHelper.LastSaveError}");
+                    continue;
+                }
 
                 // 注册实例
                 _instanceNames[instanceId] = name;

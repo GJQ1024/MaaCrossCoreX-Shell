@@ -1618,6 +1618,18 @@
     <data name="DeviceNotSelected" xml:space="preserve">
         <value>선택된 기기가 없습니다. 먼저 기기를 선택하세요</value>
     </data>
+  <data name="DeviceGateNoMatch" xml:space="preserve">
+        <value>사용 가능한 연결 대상을 찾지 못했습니다: 지문 매칭 결과 0대입니다. MuMu가 실행 중이고 adb devices에 대상이 보이는지 확인한 뒤 "다시 감지"를 누르세요. 작업이 시작되지 않았습니다.</value>
+    </data>
+  <data name="DeviceGateAmbiguous" xml:space="preserve">
+        <value>지문 매칭 결과 {0}대가 일치해 대상이 유일하지 않으므로 시작을 거부했습니다: {1}. 대상 인스턴스만 남긴 뒤 다시 시도하세요. 작업이 시작되지 않았습니다.</value>
+    </data>
+  <data name="DeviceGateNotDetectedYet" xml:space="preserve">
+        <value>장치 감지가 아직 끝나지 않아 작업이 시작되지 않았습니다. 감지가 끝날 때까지 기다리거나 "다시 감지"를 누르세요.</value>
+    </data>
+  <data name="DeviceGateOffline" xml:space="preserve">
+        <value>이전에 사용한 대상 {0}이(가) 이번 adb devices 목록에 없어 선택을 해제했습니다. 작업이 시작되지 않았습니다.</value>
+    </data>
 
     <data name="Preset" xml:space="preserve">
         <value>프리셋</value>

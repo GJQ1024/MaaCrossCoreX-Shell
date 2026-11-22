@@ -1899,6 +1899,18 @@
   <data name="DeviceNotSelected" xml:space="preserve">
         <value>デバイスが選択されていません。最初にデバイスを選択してください。</value>
     </data>
+  <data name="DeviceGateNoMatch" xml:space="preserve">
+        <value>使用可能な接続先が見つかりません：指紋照合で一致したデバイスは 0 台です。MuMu が起動していること、adb devices にターゲットが表示されることを確認し、「再検出」を押してください。タスクは開始されていません。</value>
+    </data>
+  <data name="DeviceGateAmbiguous" xml:space="preserve">
+        <value>指紋照合で {0} 台のデバイスに一致し、識別が一意でないため起動を拒否しました：{1}。ターゲットのインスタンスだけを残して再試行してください。タスクは開始されていません。</value>
+    </data>
+  <data name="DeviceGateNotDetectedYet" xml:space="preserve">
+        <value>デバイスの検出がまだ完了していないため、タスクは開始されていません。検出の完了を待つか、「再検出」を押してください。</value>
+    </data>
+  <data name="DeviceGateOffline" xml:space="preserve">
+        <value>前回使用したターゲット {0} が今回の adb devices に表示されないため、選択を解除しました。タスクは開始されていません。</value>
+    </data>
   <data name="Preset" xml:space="preserve">
         <value>プリセット</value>
     </data>
