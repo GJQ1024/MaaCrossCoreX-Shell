@@ -19,6 +19,11 @@
     <Compile Include="../MFAAvalonia/Helper/AtomicFileWriter.cs" Link="AtomicFileWriter.cs" />
     <Compile Include="../MFAAvalonia/Helper/DownloadStreamCopier.cs" Link="DownloadStreamCopier.cs" />
     <Compile Include="../MFAAvalonia/Helper/DeviceTargetGate.cs" Link="DeviceTargetGate.cs" />
+    <Compile Include="../MFAAvalonia/Helper/EnumFlagsClamp.cs" Link="EnumFlagsClamp.cs" />
+    <Compile Include="../MFAAvalonia/Helper/ConfigValueReader.cs" Link="ConfigValueReader.cs" />
+    <Compile Include="../MFAAvalonia/Helper/AdbTargetPolicy.cs" Link="AdbTargetPolicy.cs" />
+    <Compile Include="../MFAAvalonia/Helper/AdbDeviceJson.cs" Link="AdbDeviceJson.cs" />
+    <Compile Include="../MFAAvalonia/Helper/Converters/UniversalEnumConverter.cs" Link="UniversalEnumConverter.cs" />
     <Compile Include="../MFAAvalonia/Helper/TaskManager.cs" Link="TaskManager.cs" />
   </ItemGroup>
 </Project>

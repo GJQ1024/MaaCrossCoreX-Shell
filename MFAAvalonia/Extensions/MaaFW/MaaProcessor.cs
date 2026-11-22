@@ -1,4 +1,4 @@
-﻿using Avalonia.Controls;
+using Avalonia.Controls;
 using Avalonia.Controls.Notifications;
 using Avalonia.Media;
 using MaaFramework.Binding;
@@ -4754,7 +4754,7 @@ public class MaaProcessor
         return (ViewModel?.CurrentController ?? MaaControllerTypes.Adb) == MaaControllerTypes.Adb
             && InstanceConfiguration.GetValue(ConfigurationKeys.RememberAdb, true)
             && InstanceConfiguration.TryGetValue(ConfigurationKeys.AdbDevice, out AdbDeviceInfo _,
-                new UniversalEnumConverter<AdbInputMethods>(), new UniversalEnumConverter<AdbScreencapMethods>())
+                AdbDeviceJson.Converters())
             && InstanceConfiguration.GetValue(ConfigurationKeys.RetryOnDisconnected, false)
             && CanStartSoftware(out _);
     }

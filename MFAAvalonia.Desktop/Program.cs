@@ -31,7 +31,7 @@ sealed class Program
     private static extern int MessageBox(IntPtr hWnd, string lpText, string lpCaption, uint uType);
 
     [STAThread]
-    public static void Main(string[] args)
+    public static int Main(string[] args)
     {
         // 隐藏的离线参数导出开关，必须在 AppPaths / Avalonia 初始化前解析。
         TaskParamDump.TryParseArguments(args);
@@ -59,13 +59,13 @@ sealed class Program
         if (args.Length > 0 && args[0] == "--identify")
         {
             Console.Write("MaaCrossCoreX");
-            return;
+            return 0;
         }
 
         if (AppRuntime.IsHelpRequested(args))
         {
             Console.Write(AppRuntime.GetHelpText(Environment.ProcessPath));
-            return;
+            return 0;
         }
 
         try
@@ -80,7 +80,7 @@ sealed class Program
             if (!TaskParamDump.IsRequested && !AppRuntime.IsNewInstance && AppRuntime.TryForwardLaunchCommand())
             {
                 AppRuntime.ReleaseMutex();
-                return;
+                return 0;
             }
 
             if (!TaskParamDump.IsRequested && !AppRuntime.IsNewInstance)
@@ -161,11 +161,31 @@ sealed class Program
             // 当主窗口关闭后，如果进程在指定时间内没有正常退出，则强制终止
             StartForceExitWatchdog();
 
-            BuildAvaloniaApp()
+            var lifetimeExitCode = BuildAvaloniaApp()
                 .StartWithClassicDesktopLifetime(args, ShutdownMode.OnMainWindowClose);
 
             // 主窗口已关闭，通知监控线程开始计时
             SignalMainWindowClosed();
+
+            // P-132：headless 自启被设备门禁拒绝时，RootView 已在关闭前把请求的退出码记到 AppRuntime。
+            // 其余情况沿用 Avalonia 生命周期返回码，保持原有语义（不改变任何失败路径的判定）。
+            var requestedExitCode = AppRuntime.RequestedExitCode;
+            if (requestedExitCode.HasValue)
+            {
+                try
+                {
+                    Console.Out.WriteLine($"命令行自启结束：退出码={requestedExitCode.Value}");
+                    Console.Out.Flush();
+                }
+                catch
+                {
+                    // 控制台不可写时不影响退出码
+                }
+
+                return requestedExitCode.Value;
+            }
+
+            return lifetimeExitCode;
         }
         catch (Exception e)
         {
@@ -178,7 +198,9 @@ sealed class Program
             }
 
             // 使用 App类的统一错误处理方法（确保只显示一次）
+            // 该方法内部会 Environment.Exit；这里的 return 只是保证 int Main 不会把异常吞成 0。
             App.ShowStartupErrorAndExit(e, "程序启动");
+            return AppRuntime.RequestedExitCode ?? 1;
         }
     }
 
@@ -213,8 +235,8 @@ sealed class Program
                     // 忽略日志错误
                 }
 
-                // 强制终止当前进程
-                Environment.Exit(0);
+                // 强制终止当前进程（沿用门禁请求的退出码，避免强制退出把 3 覆盖成 0）
+                Environment.Exit(AppRuntime.RequestedExitCode ?? 0);
             }
             catch
             {

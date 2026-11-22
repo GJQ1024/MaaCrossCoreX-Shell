@@ -1,4 +1,4 @@
-﻿using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MFAAvalonia.Helper;
 using MFAAvalonia.Helper.Converters;
@@ -51,7 +51,8 @@ public partial class MFAConfiguration(string name, string fileName, Dictionary<s
             // 移除配置切换时阻止 TaskItems 保存的逻辑
             // 这会导致任务配置无法正确更新到新配置中
             Config[key] = value;
-            JsonHelper.SaveConfig(FileName, Config, new MaaInterfaceSelectAdvancedConverter(false), new MaaInterfaceSelectOptionConverter(false));
+            JsonHelper.SaveConfig(FileName, Config,
+            [new MaaInterfaceSelectAdvancedConverter(false), new MaaInterfaceSelectOptionConverter(false), .. AdbDeviceJson.Converters()]);
         }
 
     public bool ContainsKey(string key) => Config.ContainsKey(key);
@@ -189,26 +190,31 @@ public partial class MFAConfiguration(string name, string fileName, Dictionary<s
         }
         return defaultValue;
     }
-    public bool TryGetValue<T>(string key, out T output, params JsonConverter[] valueConverters)
+    public bool TryGetValue<T>(string key, out T output, params JsonConverter[] valueConverters) =>
+        TryGetValueWithStatus(key, out output, out _, out _, valueConverters);
+
+    /// <summary>
+    /// P-149：带状态的读取。Missing = 没有这个键（调用方可以继续回退或自动选择）；
+    /// Corrupt = 有这个键但读不出来（必须记 Error 并让调用方硬失败）。
+    /// 旧的 TryGetValue 语义不变，只是不再把两者压成同一个 false。
+    /// </summary>
+    public bool TryGetValueWithStatus<T>(string key, out T output, out ConfigReadStatus status,
+        out Exception? error, params JsonConverter[] valueConverters)
     {
-        if (Config.TryGetValue(key, out var data))
+        if (!Config.TryGetValue(key, out var data))
         {
-            try
-            {
-                var settings = new JsonSerializerSettings();
-                foreach (var converter in valueConverters)
-                {
-                    settings.Converters.Add(converter);
-                }
-                output = JsonConvert.DeserializeObject<T>(JsonConvert.SerializeObject(data), settings) ?? default;
-                return true;
-            }
-            catch (Exception e)
-            {
-                LoggerHelper.Error($"类型转换失败: {e.Message}");
-            }
+            output = default!;
+            status = ConfigReadStatus.Missing;
+            error = null;
+            return false;
         }
-        output = default;
+
+        if (ConfigValueReader.TryRead(true, data, out output, out status, out error, valueConverters))
+            return true;
+
+        LoggerHelper.Error(
+            $"类型转换失败: {error?.Message}（配置项={key}，配置文件={FileName}，异常类型={error?.GetType().Name}，读取状态={status}）");
+        output = default!;
         return false;
     }
     public string GetDecrypt(string key, string defaultValue = "") => SimpleEncryptionHelper.Decrypt(GetValue(key, defaultValue));

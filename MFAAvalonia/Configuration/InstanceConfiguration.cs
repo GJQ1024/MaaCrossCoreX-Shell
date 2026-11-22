@@ -1,3 +1,4 @@
+using MaaFramework.Binding;
 using MFAAvalonia.Helper;
 using MFAAvalonia.Helper.Converters;
 using Newtonsoft.Json;
@@ -71,8 +72,7 @@ public sealed class InstanceConfiguration
         JsonHelper.SaveJson(
             GetConfigFilePath(),
             _config,
-            new MaaInterfaceSelectAdvancedConverter(false),
-            new MaaInterfaceSelectOptionConverter(false));
+            [new MaaInterfaceSelectAdvancedConverter(false), new MaaInterfaceSelectOptionConverter(false), .. AdbDeviceJson.Converters()]);
     }
 
     private MFAConfiguration GlobalConfig => ConfigurationManager.Current;
@@ -299,30 +299,44 @@ public sealed class InstanceConfiguration
         return defaultValue;
     }
 
-    public bool TryGetValue<T>(string key, out T output, params JsonConverter[] valueConverters)
+    public bool TryGetValue<T>(string key, out T output, params JsonConverter[] valueConverters) =>
+        TryGetValueWithStatus(key, out output, out _, out _, valueConverters);
+
+    /// <summary>
+    /// P-149：带状态的读取。本地实例配置里「存在但读不出来」必须硬失败，不能继续回退到
+    /// Instance.&lt;id&gt; / Instance.default / 全局层，也不能让调用方误以为是「没配置」。
+    /// </summary>
+    public bool TryGetValueWithStatus<T>(string key, out T output, out ConfigReadStatus status,
+        out Exception? error, params JsonConverter[] valueConverters)
     {
-        if (TryGetLocalValue(key, out output, valueConverters))
+        if (TryGetLocalValueWithStatus(key, out output, out status, out error, valueConverters))
             return true;
+        if (status == ConfigReadStatus.Corrupt)
+            return false;
 
         // 回退到全局配置
         var scopedKey = $"Instance.{_instanceId}.{key}";
-        if (GlobalConfig.TryGetValue(scopedKey, out output, valueConverters))
+        if (GlobalConfig.TryGetValueWithStatus(scopedKey, out output, out status, out error, valueConverters))
         {
             PersistFallbackValue(key, output);
             return true;
         }
+        if (status == ConfigReadStatus.Corrupt)
+            return false;
 
         if (_instanceId != "default")
         {
             var defaultScopedKey = $"Instance.default.{key}";
-            if (GlobalConfig.TryGetValue(defaultScopedKey, out output, valueConverters))
+            if (GlobalConfig.TryGetValueWithStatus(defaultScopedKey, out output, out status, out error, valueConverters))
             {
                 PersistFallbackValue(key, output);
                 return true;
             }
+            if (status == ConfigReadStatus.Corrupt)
+                return false;
         }
 
-        if (GlobalConfig.TryGetValue(key, out output, valueConverters))
+        if (GlobalConfig.TryGetValueWithStatus(key, out output, out status, out error, valueConverters))
         {
             PersistFallbackValue(key, output);
             return true;
@@ -335,42 +349,45 @@ public sealed class InstanceConfiguration
     /// <summary>
     /// 仅从当前实例配置读取指定值；读取失败时记录诊断，不回退或迁移其他配置。
     /// </summary>
-    public bool TryGetLocalValue<T>(string key, out T output, params JsonConverter[] valueConverters)
+    public bool TryGetLocalValue<T>(string key, out T output, params JsonConverter[] valueConverters) =>
+        TryGetLocalValueWithStatus(key, out output, out _, out _, valueConverters);
+
+    /// <summary>P-149：本地层带状态读取；Corrupt 与 Missing 必须被上层区分开。</summary>
+    public bool TryGetLocalValueWithStatus<T>(string key, out T output, out ConfigReadStatus status,
+        out Exception? error, params JsonConverter[] valueConverters)
     {
-        if (_config.TryGetValue(key, out var data))
-        {
-            string? serializedData = null;
-            try
-            {
-                var settings = new JsonSerializerSettings();
-                foreach (var converter in valueConverters)
-                    settings.Converters.Add(converter);
-                serializedData = JsonConvert.SerializeObject(data);
-                output = JsonConvert.DeserializeObject<T>(serializedData, settings) ?? default!;
-                return true;
-            }
-            catch (Exception ex)
-            {
-                var converterSignature = string.Join("\0", Array.ConvertAll(valueConverters,
-                    converter => converter is null
-                        ? "<null>"
-                        : converter.GetType().AssemblyQualifiedName ?? converter.GetType().FullName ?? converter.GetType().Name));
-                var targetType = typeof(T).AssemblyQualifiedName ?? typeof(T).FullName ?? typeof(T).Name;
-                var failureContent = serializedData ??
-                    CreateSerializationFailureFingerprint(data, ex);
-                var contentHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(failureContent)));
-                var fingerprint = new DeserializationFailureFingerprint(
-                    _instanceId, key, contentHash, targetType, converterSignature);
-                if (TryRegisterDeserializationFailure(fingerprint))
-                {
-                    var exceptionSummary = GetRedactedExceptionSummary(ex, serializedData, key);
-                    LoggerHelper.Error($"实例配置反序列化失败：实例={SanitizeLogField(_instanceId)}，配置项={SanitizeLogField(key)}，目标类型={SanitizeLogField(typeof(T).FullName ?? typeof(T).Name)}，配置文件={SanitizeLogField(GetConfigFilePath())}，异常类型={SanitizeLogField(ex.GetType().FullName ?? ex.GetType().Name)}，异常摘要={SanitizeLogField(exceptionSummary)}");
-                }
-            }
-        }
+        var present = _config.TryGetValue(key, out var data);
+        if (ConfigValueReader.TryRead(present, data, out output, out status, out error, valueConverters))
+            return true;
+
+        if (status == ConfigReadStatus.Corrupt)
+            ReportLocalDeserializationFailure<T>(key, data, error, valueConverters);
 
         output = default!;
         return false;
+    }
+
+    /// <summary>P-149：读坏诊断（指纹去重后记一条 Error，含配置项 / 文件 / 异常类型与摘要）。</summary>
+    private void ReportLocalDeserializationFailure<T>(string key, object? data, Exception? ex,
+        JsonConverter[] valueConverters)
+    {
+        if (ex == null)
+            return;
+
+        var converterSignature = string.Join("\0", Array.ConvertAll(valueConverters,
+            converter => converter is null
+                ? "<null>"
+                : converter.GetType().AssemblyQualifiedName ?? converter.GetType().FullName ?? converter.GetType().Name));
+        var targetType = typeof(T).AssemblyQualifiedName ?? typeof(T).FullName ?? typeof(T).Name;
+        var failureContent = CreateSerializationFailureFingerprint(data, ex);
+        var contentHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(failureContent)));
+        var fingerprint = new DeserializationFailureFingerprint(
+            _instanceId, key, contentHash, targetType, converterSignature);
+        if (!TryRegisterDeserializationFailure(fingerprint))
+            return;
+
+        var exceptionSummary = GetRedactedExceptionSummary(ex, null, key);
+        LoggerHelper.Error($"实例配置反序列化失败：实例={SanitizeLogField(_instanceId)}，配置项={SanitizeLogField(key)}，目标类型={SanitizeLogField(typeof(T).FullName ?? typeof(T).Name)}，配置文件={SanitizeLogField(GetConfigFilePath())}，异常类型={SanitizeLogField(ex.GetType().FullName ?? ex.GetType().Name)}，异常摘要={SanitizeLogField(exceptionSummary)}");
     }
 
     private static bool TryRegisterDeserializationFailure(DeserializationFailureFingerprint fingerprint)
@@ -709,8 +726,7 @@ public sealed class InstanceConfiguration
         JsonHelper.SaveJson(
             Path.Combine(InstancesDir, $"{targetInstanceId}.json"),
             data,
-            new MaaInterfaceSelectAdvancedConverter(false),
-            new MaaInterfaceSelectOptionConverter(false));
+            [new MaaInterfaceSelectAdvancedConverter(false), new MaaInterfaceSelectOptionConverter(false), .. AdbDeviceJson.Converters()]);
     }
 
     /// <summary>
@@ -745,6 +761,8 @@ public sealed class InstanceConfiguration
         {
             new MaaInterfaceSelectAdvancedConverter(false),
             new MaaInterfaceSelectOptionConverter(false),
+            new UniversalEnumConverter<AdbInputMethods>(),
+            new UniversalEnumConverter<AdbScreencapMethods>(),
         }
     };
 

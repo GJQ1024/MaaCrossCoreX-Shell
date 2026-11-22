@@ -1,4 +1,4 @@
-﻿using Avalonia.Threading;
+using Avalonia.Threading;
 using MFAAvalonia.Extensions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -16,6 +16,8 @@ public static class JsonHelper
         // 用事件把“清掉只读属性 / 拒绝跨卷写入”这类非致命问题接到日志上。
         // 局限：JsonHelper 首次被使用之前的告警会丢失，属可接受范围。
         AtomicFileWriter.WarningReported += message => LoggerHelper.Warn(message);
+        // P-149：UInt64 标志枚举越界值被钳到 All 时也必须留痕（读配置不再因为越界整条失败）。
+        EnumFlagsClamp.WarningReported += message => LoggerHelper.Warn(message);
     }
 
     // 加载JSON配置（自动处理线程问题，Newtonsoft.Json 反序列化到实体类时会自动忽略注释）

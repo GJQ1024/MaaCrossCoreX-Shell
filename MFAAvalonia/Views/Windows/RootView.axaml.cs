@@ -1051,7 +1051,7 @@ public partial class RootView : SukiWindow
                 // P-132：headless 自启被设备门禁拦下 → 退出码 3。
                 // 这里必须显式关停：IsRunning 一直为 false，quit-after-run 的 PropertyChanged 分支不会触发，进程会挂住。
                 AppRuntime.RequestedExitCode = 3;
-                LoggerHelper.Warning($"命令行自启被设备门禁拒绝，进程将以退出码 3 结束（实例 {viewModel.Processor.InstanceId}）");
+                LoggerHelper.Warning($"命令行自启被设备门禁拒绝，已请求退出码 3（由主入口返回，实例 {viewModel.Processor.InstanceId}）");
                 Instances.ShutdownApplication();
             }
         });

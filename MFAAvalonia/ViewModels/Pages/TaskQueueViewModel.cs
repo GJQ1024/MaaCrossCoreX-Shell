@@ -859,7 +859,16 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
         if (!NeedsDeviceTarget())
             return true;
 
-        var saved = GetPreferredAdbTarget();
+        var selection = GetPreferredAdbTargetSelection();
+        if (selection.State == AdbTargetState.Corrupt)
+        {
+            // P-149：有保存目标但读不出来是硬失败 —— 绝不能退化成「未选择目标」再去 AutoSelect。
+            LogCorruptAdbTarget(selection, "启动");
+            reason = selection.Warning ?? AdbTargetPolicy.CorruptWarningPrefix;
+            return false;
+        }
+
+        var saved = selection.Device;
         if (saved == null || string.IsNullOrWhiteSpace(saved.AdbSerial))
         {
             reason = LangKeys.DeviceNotSelected.ToLocalization();
@@ -1621,19 +1630,47 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
     private (long Version, AdbDeviceInfo? Target) GetAdbSelectionSnapshot() =>
         DispatcherHelper.RunOnMainThread(() => (_manualAdbSelectionVersion, _customAdbTarget));
 
-    private AdbDeviceInfo? GetPreferredAdbTarget() => DispatcherHelper.RunOnMainThread(() =>
+    /// <summary>
+    /// P-149：保存目标的读取结果。None 才是「没有保存目标」（允许 P-132 的自动选中），
+    /// Corrupt 是「配置里有这个键但读不出来」—— 必须硬失败，不容许退化成 None。
+    /// </summary>
+    private readonly record struct AdbTargetSelection(AdbTargetState State, AdbDeviceInfo? Device, string? Warning);
+
+    private AdbTargetSelection GetPreferredAdbTargetSelection() => DispatcherHelper.RunOnMainThread(() =>
     {
         if (_customAdbTarget is { } customTarget)
-            return customTarget;
+            return new AdbTargetSelection(AdbTargetState.InMemory, customTarget, null);
         if (CurrentDevice is AdbDeviceInfo current && !string.IsNullOrWhiteSpace(current.AdbSerial))
-            return current;
-        if (Processor.InstanceConfiguration.GetValue(ConfigurationKeys.RememberAdb, true)
-            && Processor.InstanceConfiguration.TryGetValue(ConfigurationKeys.AdbDevice, out AdbDeviceInfo saved,
-                new UniversalEnumConverter<AdbInputMethods>(), new UniversalEnumConverter<AdbScreencapMethods>())
-            && !string.IsNullOrWhiteSpace(saved.AdbSerial))
-            return saved;
-        return null;
+            return new AdbTargetSelection(AdbTargetState.InMemory, current, null);
+
+        var rememberAdb = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.RememberAdb, true);
+        var status = ConfigReadStatus.Missing;
+        Exception? error = null;
+        AdbDeviceInfo? saved = null;
+        if (rememberAdb)
+        {
+            Processor.InstanceConfiguration.TryGetValueWithStatus(ConfigurationKeys.AdbDevice, out saved, out status, out error,
+                AdbDeviceJson.Converters());
+        }
+
+        var outcome = AdbTargetPolicy.Resolve(
+            hasInMemoryTarget: false,
+            rememberAdb,
+            status,
+            saved is null ? null : ToGateTarget(saved),
+            AdbTargetPolicy.SummarizeException(error));
+
+        return new AdbTargetSelection(
+            outcome.State,
+            outcome.State == AdbTargetState.Saved ? saved : null,
+            outcome.Warning);
     });
+
+    /// <summary>P-149：读坏时留下可 grep 的中文 WARNING（含异常摘要），不静默降级。</summary>
+    private void LogCorruptAdbTarget(AdbTargetSelection selection, string context)
+    {
+        LoggerHelper.Warning($"设备门禁（{context}）：{selection.Warning ?? AdbTargetPolicy.CorruptWarningPrefix}");
+    }
 
     public Task ApplyCustomAdbDevice(AdbDeviceInfo device)
     {
@@ -2494,7 +2531,15 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
 
     private int CalculateAdbDeviceIndex(IList<AdbDeviceInfo> devices, bool strictLaunchTarget = false)
     {
-        var target = GetPreferredAdbTarget();
+        var selection = GetPreferredAdbTargetSelection();
+        if (selection.State == AdbTargetState.Corrupt)
+        {
+            // P-149：读坏就是硬失败，连「启动号匹配」都不许走 —— 否则仍可能连到别的实例。
+            LogCorruptAdbTarget(selection, "自动检测");
+            return -1;
+        }
+
+        var target = selection.Device;
         var launchIndex = GetPreferredEmulatorIndexFromLaunchConfig();
         IList<AdbDeviceInfo> candidates = devices;
         if (strictLaunchTarget && launchIndex >= 0)
@@ -2818,7 +2863,23 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
                         CurrentDevice = selected;
                     }
                 }
-                else if (CurrentController == MaaControllerTypes.Adb && GetPreferredAdbTarget() is { } customTarget)
+                else if (CurrentController == MaaControllerTypes.Adb
+                    && GetPreferredAdbTargetSelection() is { State: AdbTargetState.Corrupt } corruptSelection)
+                {
+                    // P-149：保存目标读不出来时既不自动选中、也不伪造离线设备，只留一条 WARNING。
+                    LogCorruptAdbTarget(corruptSelection, "自动检测");
+                    _customAdbTarget = null;
+                    if (devices.Count == 0)
+                    {
+                        SetEmptyDeviceState();
+                    }
+                    else
+                    {
+                        Devices = devices;
+                        CurrentDevice = null;
+                    }
+                }
+                else if (CurrentController == MaaControllerTypes.Adb && GetPreferredAdbTargetSelection().Device is { } customTarget)
                 {
                     var discovered = devices.OfType<AdbDeviceInfo>().ToList();
                     var useFingerprint = Processor.InstanceConfiguration.GetValue(ConfigurationKeys.UseFingerprintMatching, true);
@@ -3181,7 +3242,12 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        var preferredTarget = CurrentController == MaaControllerTypes.Adb ? GetPreferredAdbTarget() : null;
+        var preferredSelection = CurrentController == MaaControllerTypes.Adb
+            ? GetPreferredAdbTargetSelection()
+            : default;
+        if (preferredSelection.State == AdbTargetState.Corrupt)
+            LogCorruptAdbTarget(preferredSelection, "读取已保存目标");
+        var preferredTarget = preferredSelection.Device;
         // With discovery disabled, a strict launch still scans to recover a remembered target whose address
         // changed across the restart. Without one there is nothing to recover, so never pick a device.
         if (!allowAutoDetect && (preferredTarget == null || !strictLaunchTarget))
