@@ -91,6 +91,24 @@ public class TaskOptionValidationTests
     }
 
     [Fact]
+    public void CollectsFailuresFromEveryInvalidTaskInsteadOfStoppingAtTheFirst()
+    {
+        var definition = InputOption("好友ID项", ("好友ID", "^\\d+$"));
+        var first = new TaskOptionCandidate("非法任务甲", [
+            Select("好友ID项", new Dictionary<string, string?> { ["好友ID"] = "abc" })
+        ]);
+        var second = new TaskOptionCandidate("非法任务乙", [
+            Select("好友ID项", new Dictionary<string, string?> { ["好友ID"] = "def" })
+        ]);
+
+        var failures = TaskOptionValidator.CollectFailures([first, second], Resolver(definition));
+
+        Assert.Equal(2, failures.Count);
+        Assert.Equal(new[] { "非法任务甲", "非法任务乙" }, failures.Select(item => item.TaskName).ToArray());
+        Assert.All(failures, item => Assert.Single(item.Issues));
+    }
+
+    [Fact]
     public void OnlyWalksSubOptionsOfTheSelectedCase()
     {
         var parent = new MaaInterface.MaaInterfaceOption
