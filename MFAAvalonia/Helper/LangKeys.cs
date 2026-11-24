@@ -377,6 +377,7 @@ public static class LangKeys
 	public static readonly string TaskGroupNoGroup = "TaskGroupNoGroup";
 	public static readonly string TaskGroupRename = "TaskGroupRename";
 	public static readonly string TaskGroupUngroup = "TaskGroupUngroup";
+	public static readonly string TaskGroupUngrouped = "TaskGroupUngrouped";
 	public static readonly string TaskRemarkMenu = "TaskRemarkMenu";
 	public static readonly string TaskRemarkTitle = "TaskRemarkTitle";
 	public static readonly string TaskRename = "TaskRename";

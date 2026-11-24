@@ -2361,4 +2361,5 @@ Update using this archive?</value>
   <data name="TaskGroupNoGroup" xml:space="preserve"><value>No group</value></data>
   <data name="TaskGroupRename" xml:space="preserve"><value>Rename group</value></data>
   <data name="TaskGroupUngroup" xml:space="preserve"><value>Ungroup</value></data>
+  <data name="TaskGroupUngrouped" xml:space="preserve"><value>Ungrouped</value></data>
 </root>

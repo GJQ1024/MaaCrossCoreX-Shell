@@ -739,7 +739,12 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
             var group = groupNames[i];
             var isHeader = i < headers.Length && headers[i];
             item.IsGroupHeader = isHeader;
-            item.GroupLabel = isHeader ? ResolveTaskGroupLabel(group!) : string.Empty;
+            // P-164（方案 C）：未分组段的表头没有分组名，用固定文案，别把 null 当组名去查 interface。
+            item.GroupLabel = !isHeader
+                ? string.Empty
+                : group == null
+                    ? LangKeys.TaskGroupUngrouped.ToLocalization()
+                    : ResolveTaskGroupLabel(group);
             item.IsGroupCollapsed = group != null && !IsTaskGroupExpanded(group);
         }
     }

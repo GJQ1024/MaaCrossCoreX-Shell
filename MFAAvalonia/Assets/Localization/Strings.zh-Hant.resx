@@ -2349,4 +2349,5 @@
   <data name="TaskGroupNoGroup" xml:space="preserve"><value>不分組</value></data>
   <data name="TaskGroupRename" xml:space="preserve"><value>重新命名分組</value></data>
   <data name="TaskGroupUngroup" xml:space="preserve"><value>取消分組</value></data>
+  <data name="TaskGroupUngrouped" xml:space="preserve"><value>未分組</value></data>
 </root>

@@ -211,6 +211,7 @@ public partial class DragItemViewModel : ObservableObject
         _hasQueueGroupOverride = true;
         _queueGroupOverride = string.IsNullOrWhiteSpace(groupName) ? null : groupName;
         OnPropertyChanged(nameof(QueueGroupName));
+        OnPropertyChanged(nameof(IsGroupCollapsible));
     }
 
     /// <summary>
@@ -234,6 +235,7 @@ public partial class DragItemViewModel : ObservableObject
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsQueueContainerVisible))]
+    [NotifyPropertyChangedFor(nameof(IsGroupCollapsible))]
     [JsonIgnore]
     private bool _isGroupHeader;
 
@@ -250,6 +252,13 @@ public partial class DragItemViewModel : ObservableObject
     /// 分组标题显示名，仅 IsGroupHeader 为 true 时有效。
     /// </summary>
     [ObservableProperty] [JsonIgnore] private string _groupLabel = string.Empty;
+
+    /// <summary>
+    /// P-164（方案 C）：只有带命名分组的表头能折叠；「未分组」表头只是分区标签，
+    /// 折叠它会把一堆本来就没归类的任务一起藏起来，所以干脆不提供折叠，也不显示箭头。
+    /// </summary>
+    [JsonIgnore] public bool IsGroupCollapsible =>
+        TaskQueueLayoutLogic.IsGroupCollapsible(IsGroupHeader, QueueGroupName);
 
     [JsonIgnore] public bool IsTaskRowVisible => !IsGroupCollapsed;
 

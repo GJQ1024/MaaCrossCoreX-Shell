@@ -72,4 +72,42 @@ public class TaskQueueLayoutLogicTests
 
         Assert.Equal([false, true, false], headers);
     }
+
+    // ---- P-164 方案 C：「未分组」分区表头 ----
+
+    [Fact]
+    public void GroupHeaders_UngroupedRunAfterGroup_GetsUngroupedHeader()
+    {
+        // 「周常」组后面跟着 3 个没归类的任务：这里必须给出一个「未分组」表头，
+        // 否则它们看起来像是周常组的一部分。
+        var headers = TaskQueueLayoutLogic.ComputeGroupHeaders(["周常", "周常", null, null, null]);
+
+        Assert.Equal([true, false, true, false, false], headers);
+    }
+
+    [Fact]
+    public void GroupHeaders_EachUngroupedRun_GetsItsOwnHeader()
+    {
+        var headers = TaskQueueLayoutLogic.ComputeGroupHeaders(["A", null, "A", null]);
+
+        Assert.Equal([true, true, false, true], headers);
+    }
+
+    [Fact]
+    public void GroupHeaders_UngroupedRunAtTop_StaysUnlabelled()
+    {
+        // 贴着列表顶部的那一段（启动游戏这类默认位置）不加表头，保持原观感。
+        var headers = TaskQueueLayoutLogic.ComputeGroupHeaders([null, "A", null]);
+
+        Assert.Equal([false, true, true], headers);
+    }
+
+    [Fact]
+    public void GroupCollapsible_OnlyNamedGroupHeader()
+    {
+        Assert.True(TaskQueueLayoutLogic.IsGroupCollapsible(isGroupHeader: true, groupName: "日常"));
+        Assert.False(TaskQueueLayoutLogic.IsGroupCollapsible(isGroupHeader: true, groupName: null));
+        Assert.False(TaskQueueLayoutLogic.IsGroupCollapsible(isGroupHeader: true, groupName: "   "));
+        Assert.False(TaskQueueLayoutLogic.IsGroupCollapsible(isGroupHeader: false, groupName: "日常"));
+    }
 }

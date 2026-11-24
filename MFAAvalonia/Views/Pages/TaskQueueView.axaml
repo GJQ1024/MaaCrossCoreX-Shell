@@ -1280,6 +1280,7 @@
                                     </Border.ContextMenu>
                                     <Grid ColumnDefinitions="Auto,*">
                                         <Panel Grid.Column="0"
+                                               IsVisible="{Binding IsGroupCollapsible}"
                                                Width="16" Height="16"
                                                Margin="0,0,4,0"
                                                VerticalAlignment="Center">

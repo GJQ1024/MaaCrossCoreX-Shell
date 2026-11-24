@@ -2323,4 +2323,5 @@
   <data name="TaskGroupNoGroup" xml:space="preserve"><value>グループなし</value></data>
   <data name="TaskGroupRename" xml:space="preserve"><value>グループ名を変更</value></data>
   <data name="TaskGroupUngroup" xml:space="preserve"><value>グループ解除</value></data>
+  <data name="TaskGroupUngrouped" xml:space="preserve"><value>未分類</value></data>
 </root>
