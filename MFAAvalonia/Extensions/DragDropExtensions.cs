@@ -416,6 +416,23 @@ public class DragDropExtensions
 
         if (targetIndex == -1 || sourceIndex == -1) return;
 
+        // 拖的是组标题：整组换位置（落点换算 + 是否允许在 TaskGroupDragLogic 里，纯函数有单测）。
+        if (TryGetGroupDrag(items, sourceIndex, out var sourceGroup))
+        {
+            if (PlanGroupDrop(items, sourceGroup, targetIndex) == null)
+            {
+                e.DragEffects = DragDropEffects.None;
+                e.Handled = true;
+                ClearAdorner(listBox);
+                return;
+            }
+
+            UpdateAdorner(listBox, targetIndex, items.Count);
+            e.DragEffects = DragDropEffects.Move;
+            e.Handled = true;
+            return;
+        }
+
         // 检查拖放落点是否有效（跨组合法；无效落点在 OnDrop 时给可见提示）
         if (!TryPlanDrop(items, sourceIndex, targetIndex, out _))
         {
@@ -446,6 +463,28 @@ public class DragDropExtensions
         var position = e.GetPosition(listBox);
         var targetIndex = GetTargetIndex(listBox, position);
 
+        // 拖的是组标题：整组换位置；放回本组或目标组不存在都算无效落点。
+        if (TryGetGroupDrag(items, sourceIndex, out var dragGroup))
+        {
+            var groupPlan = PlanGroupDrop(items, dragGroup, targetIndex);
+            if (groupPlan == null)
+            {
+                ToastHelper.Warn(
+                    LangKeys.TaskDragRejectedTitle.ToLocalization(),
+                    LangKeys.TaskDragRejectedContent.ToLocalization());
+                e.DragEffects = DragDropEffects.None;
+                e.Handled = true;
+                ClearAdorner(listBox);
+                return;
+            }
+
+            ApplyGroupMovePlan(items, dragGroup, groupPlan.Value);
+            e.DragEffects = DragDropEffects.Move;
+            e.Handled = true;
+            ClearAdorner(listBox);
+            return;
+        }
+
         // 非法落点（同位置 / 越界 / 资源预设项限制）不再静默丢弃，给出可见提示。
         if (!TryPlanDrop(items, sourceIndex, targetIndex, out var plan))
         {
@@ -462,6 +501,71 @@ public class DragDropExtensions
         e.DragEffects = DragDropEffects.Move;
         e.Handled = true;
         ClearAdorner(listBox);
+    }
+
+    /// <summary>
+    /// 拖的是不是组标题（组标题挂在组里第一项上，DataContext 是同一个 DragItemViewModel）。
+    /// 未分组 / 资源预设项不参与整组换序。
+    /// </summary>
+    private static bool TryGetGroupDrag(IList items, int sourceIndex, out string sourceGroup)
+    {
+        sourceGroup = string.Empty;
+        if (sourceIndex < 0 || sourceIndex >= items.Count) return false;
+        if (items[sourceIndex] is not Helper.ValueType.DragItemViewModel { IsGroupHeader: true, IsResourceOptionItem: false } header)
+            return false;
+
+        var name = header.QueueGroupName;
+        if (string.IsNullOrWhiteSpace(name)) return false;
+
+        sourceGroup = name!;
+        return true;
+    }
+
+    /// <summary>
+    /// 组拖拽的落点规划：缝隙 → 目标组 → 整块搬移后的下标排列；null 表示无效（同组 / 目标不存在 / 被锁定 / 顺序没变）。
+    /// </summary>
+    private static TaskGroupMovePlan? PlanGroupDrop(IList items, string sourceGroup, int targetIndex)
+    {
+        if (targetIndex < 0) return null;
+
+        var groupNames = new List<string?>(items.Count);
+        var locked = new List<bool>(items.Count);
+        for (var i = 0; i < items.Count; i++)
+        {
+            var vm = items[i] as Helper.ValueType.DragItemViewModel;
+            groupNames.Add(vm?.QueueGroupName);
+            locked.Add(vm?.IsResourceOptionItem ?? false);
+        }
+
+        var spans = TaskGroupDragLogic.EnumerateSpans(groupNames);
+        var target = TaskGroupDragLogic.ResolveDropTarget(spans, targetIndex, items.Count);
+        if (target == null) return null;
+
+        return TaskGroupDragLogic.PlanGroupMove(groupNames, sourceGroup, target.Value.Group, target.Value.InsertAfter, locked);
+    }
+
+    /// <summary>
+    /// 把整组搬到计划位置：先摘下来再整块插入，避免逐项 Move 触发 O(n) 次集合变更（每次都会落盘）。
+    /// </summary>
+    private static void ApplyGroupMovePlan(IList items, string sourceGroup, TaskGroupMovePlan plan)
+    {
+        var moving = new List<object?>(plan.Count);
+        var indices = new List<int>(plan.Count);
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (items[i] is Helper.ValueType.DragItemViewModel vm &&
+                string.Equals(vm.QueueGroupName, sourceGroup, StringComparison.Ordinal))
+                indices.Add(i);
+        }
+
+        if (indices.Count == 0) return;
+        if (indices.Count != plan.Count) return;
+
+        foreach (var index in indices) moving.Add(items[index]);
+        for (var k = indices.Count - 1; k >= 0; k--) items.RemoveAt(indices[k]);
+
+        var insertAt = Math.Clamp(plan.InsertIndex, 0, items.Count);
+        for (var k = 0; k < moving.Count; k++) items.Insert(insertAt + k, moving[k]);
     }
 
     /// <summary>

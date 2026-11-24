@@ -1257,7 +1257,8 @@
                                         Background="{DynamicResource SukiBackground}"
                                         CornerRadius="6"
                                         Cursor="Hand"
-                                        PointerPressed="TaskGroupHeader_OnPointerPressed">
+                                        PointerPressed="TaskGroupHeader_OnPointerPressed"
+                                        PointerReleased="TaskGroupHeader_OnPointerReleased">
                                     <Grid ColumnDefinitions="Auto,*">
                                         <Panel Grid.Column="0"
                                                Width="16" Height="16"

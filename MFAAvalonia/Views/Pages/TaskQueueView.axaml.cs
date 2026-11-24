@@ -50,6 +50,10 @@ public partial class TaskQueueView : UserControl
     private static readonly TimeSpan AnimationDuration = TimeSpan.FromMilliseconds(250);
     private DragItemViewModel? _lastTaskMenuItem;
 
+    // 组标题的折叠开关放到“释放且没怎么移动”上：按下就开始折叠会让拖拽组顺序变成先折叠一次。
+    private Avalonia.Point? _groupHeaderPressPoint;
+    private DragItemViewModel? _groupHeaderPressItem;
+
     private const double TopToolbarCompactWidthThreshold = 980;
     private bool _isTopToolbarCompact;
 
@@ -559,7 +563,34 @@ public partial class TaskQueueView : UserControl
     private void TaskGroupHeader_OnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (sender is Control { DataContext: DragItemViewModel item })
-            (DataContext as TaskQueueViewModel)?.ToggleTaskGroup(item.QueueGroupName);
+        {
+            _groupHeaderPressItem = item;
+            _groupHeaderPressPoint = e.GetPosition(this);
+        }
+
+        e.Handled = true;
+    }
+
+    /// <summary>
+    /// 组标题：按下不折叠，释放且位移 ≤4px 才折叠。
+    /// 这样“按住标题往上拖”走的是整组换序，不会先折一下再拖。
+    /// </summary>
+    private void TaskGroupHeader_OnPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        var item = (sender as Control)?.DataContext as DragItemViewModel;
+        var start = _groupHeaderPressPoint;
+        var pressedItem = _groupHeaderPressItem;
+        _groupHeaderPressPoint = null;
+        _groupHeaderPressItem = null;
+
+        if (item == null || start == null || !ReferenceEquals(item, pressedItem))
+            return;
+
+        var delta = e.GetPosition(this) - start.Value;
+        if (delta.X * delta.X + delta.Y * delta.Y > 16)
+            return;
+
+        (DataContext as TaskQueueViewModel)?.ToggleTaskGroup(item.QueueGroupName);
         e.Handled = true;
     }
 
