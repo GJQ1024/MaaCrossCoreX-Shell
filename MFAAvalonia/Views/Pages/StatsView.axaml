@@ -9,7 +9,7 @@
              d:DesignHeight="600"
              d:DesignWidth="900"
              mc:Ignorable="d">
-    <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,*">
+    <Grid Margin="16" RowDefinitions="Auto,Auto,Auto,*,Auto">
         <StackPanel Margin="8,0,0,12">
             <TextBlock
                 FontSize="24"
@@ -135,6 +135,81 @@
                                             <TextBlock Grid.Column="4" FontSize="13" Text="{Binding SuccessText}" />
                                             <TextBlock Grid.Column="5" FontSize="13" Text="{Binding FailureText}" />
                                             <TextBlock Grid.Column="6" FontSize="13" Text="{Binding InterruptedText}" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+        </suki:GlassCard>
+
+        <suki:GlassCard Grid.Row="4" Margin="0,12,0,0" Classes="ScenicPanel" Padding="12">
+            <Grid RowDefinitions="Auto,Auto">
+                <StackPanel Margin="4,0,4,6" Orientation="Horizontal" Spacing="8">
+                    <TextBlock
+                        FontSize="15"
+                        FontWeight="DemiBold"
+                        Text="商店页读数"
+                        VerticalAlignment="Center" />
+                    <TextBlock
+                        FontSize="12"
+                        Foreground="{DynamicResource SukiLowText}"
+                        Text="{Binding ShopCaption}"
+                        TextWrapping="Wrap"
+                        VerticalAlignment="Center" />
+                    <TextBlock
+                        FontSize="12"
+                        Foreground="{DynamicResource SukiLowText}"
+                        IsVisible="{Binding ShopHasSkipped}"
+                        Text="{Binding ShopSkippedText}"
+                        VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock
+                    Grid.Row="1"
+                    Margin="4,0,4,0"
+                    FontSize="13"
+                    Foreground="{DynamicResource SukiLowText}"
+                    IsVisible="{Binding ShopIsEmpty}"
+                    Text="{Binding ShopEmptyHint}"
+                    TextWrapping="Wrap" />
+                <ScrollViewer
+                    Grid.Row="1"
+                    IsVisible="{Binding ShopHasRows}"
+                    MaxHeight="190">
+                    <StackPanel>
+                        <Border
+                            BorderBrush="{DynamicResource SukiBorderBrush}"
+                            BorderThickness="0,0,0,1"
+                            Padding="8,6">
+                            <Grid ColumnDefinitions="1.1*,1.4*,2*,1.7*,1.3*" ColumnSpacing="8">
+                                <TextBlock FontSize="12" FontWeight="DemiBold" Text="页面" />
+                                <TextBlock Grid.Column="1" FontSize="12" FontWeight="DemiBold" Text="采集时间" />
+                                <TextBlock Grid.Column="2" FontSize="12" FontWeight="DemiBold" Text="读数" />
+                                <TextBlock Grid.Column="3" FontSize="12" FontWeight="DemiBold" Text="下次刷新" />
+                                <TextBlock Grid.Column="4" FontSize="12" FontWeight="DemiBold" Text="缺失" />
+                            </Grid>
+                        </Border>
+                        <ItemsControl ItemsSource="{Binding ShopPages}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="pages:ShopPageRowItem">
+                                    <Border
+                                        BorderBrush="{DynamicResource SukiBorderBrush}"
+                                        BorderThickness="0,0,0,1"
+                                        Padding="8,6">
+                                        <Grid ColumnDefinitions="1.1*,1.4*,2*,1.7*,1.3*" ColumnSpacing="8">
+                                            <TextBlock FontSize="13" Text="{Binding Page}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Column="1" FontSize="13" Text="{Binding CollectedText}" TextWrapping="Wrap" />
+                                            <TextBlock Grid.Column="2" FontSize="13" Text="{Binding CurrencyText}" TextWrapping="Wrap" />
+                                            <TextBlock Grid.Column="3" FontSize="13" Text="{Binding RefreshText}" TextWrapping="Wrap" />
+                                            <TextBlock
+                                                Grid.Column="4"
+                                                FontSize="12"
+                                                Foreground="{DynamicResource SukiLowText}"
+                                                IsVisible="{Binding HasMissing}"
+                                                Text="{Binding MissingText}"
+                                                TextWrapping="Wrap" />
                                         </Grid>
                                     </Border>
                                 </DataTemplate>

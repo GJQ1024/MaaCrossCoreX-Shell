@@ -15,6 +15,7 @@ public partial class StatsViewModel : ViewModelBase
     public ObservableCollection<string> Accounts { get; } = new();
     public ObservableCollection<string> Ranges { get; } = new() { "今天", "近 7 天", "全部" };
     public ObservableCollection<StatsRowItem> Rows { get; } = new();
+    public ObservableCollection<ShopPageRowItem> ShopPages { get; } = new();
 
     [ObservableProperty]
     private string? _selectedAccount;
@@ -52,7 +53,23 @@ public partial class StatsViewModel : ViewModelBase
     [ObservableProperty]
     private bool _isEmpty = true;
 
+    [ObservableProperty]
+    private bool _shopHasRows;
+
+    [ObservableProperty]
+    private bool _shopIsEmpty = true;
+
+    [ObservableProperty]
+    private bool _shopHasSkipped;
+
+    [ObservableProperty]
+    private string _shopSkippedText = string.Empty;
+
     public string EmptyHint => "暂无数据：所选范围内没有任务记录（统计只在任务前后打点，没有任务就没有数据）";
+
+    public string ShopEmptyHint => "暂无商店统计数据";
+
+    public string ShopCaption => "取每页最近一条，不随上方时间范围变化";
 
     public string DataDirectory => ResourceStatsStore.DirectoryPath;
 
@@ -102,6 +119,27 @@ public partial class StatsViewModel : ViewModelBase
         StatusText = $"范围：{Ranges[Math.Clamp(SelectedRangeIndex, 0, Ranges.Count - 1)]} · " +
                      $"运行 {snapshot.TotalRuns:N0} · 成功 {snapshot.TotalSuccess:N0} · " +
                      $"识别失败 {snapshot.TotalFailures:N0} · 中断 {snapshot.TotalInterrupted:N0}";
+
+        RefreshShopPages();
+    }
+
+    /// <summary>
+    /// 商店页读数（P-174）：只读 shop_pages-&lt;account&gt;.jsonl，取每页最近一条。
+    /// 坏行由数据层跳过并计数，这里只负责展示，不抛异常、不写文件、不触发任务。
+    /// </summary>
+    private void RefreshShopPages()
+    {
+        var account = string.IsNullOrWhiteSpace(SelectedAccount) ? ShopPageStatsStore.DefaultAccount : SelectedAccount!;
+        var snapshot = ShopPageStatsStore.Load(ResourceStatsStore.DirectoryPath, account);
+
+        ShopPages.Clear();
+        foreach (var page in snapshot.Pages)
+            ShopPages.Add(ShopPageRowItem.From(page));
+
+        ShopHasRows = ShopPages.Count > 0;
+        ShopIsEmpty = !ShopHasRows;
+        ShopHasSkipped = snapshot.SkippedLines > 0;
+        ShopSkippedText = ShopHasSkipped ? $"跳过 {snapshot.SkippedLines} 行无法解析" : string.Empty;
     }
 
     [RelayCommand]
@@ -197,4 +235,25 @@ public sealed class StatsRowItem
         var text = string.Join(" / ", parts);
         return text.Length == 0 ? "—" : text;
     }
+}
+
+
+/// <summary>商店页读数行（P-174）：纯展示字段，格式规则在 ShopPageStatsStore 里（可单测）。</summary>
+public sealed class ShopPageRowItem
+{
+    public string Page { get; init; } = string.Empty;
+    public string CollectedText { get; init; } = "—";
+    public string CurrencyText { get; init; } = "未读到";
+    public string RefreshText { get; init; } = "未读到";
+    public string MissingText { get; init; } = string.Empty;
+    public bool HasMissing => MissingText.Length > 0;
+
+    public static ShopPageRowItem From(ShopPageReading reading) => new()
+    {
+        Page = reading.Page,
+        CollectedText = ShopPageStatsStore.FormatCollectedAt(reading.CollectedAt),
+        CurrencyText = ShopPageStatsStore.FormatCurrencies(reading.Currencies),
+        RefreshText = ShopPageStatsStore.FormatRefresh(reading.Refresh),
+        MissingText = ShopPageStatsStore.FormatMissing(reading)
+    };
 }

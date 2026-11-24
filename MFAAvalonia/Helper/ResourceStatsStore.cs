@@ -51,7 +51,10 @@ public static class ResourceStatsStore
     public static string DisplayName(string key) =>
         DisplayNames.TryGetValue(key, out var name) ? name : key;
 
-    /// <summary>已有数据文件对应的账号（文件名去扩展名）。</summary>
+    /// <summary>
+    /// 已有数据文件对应的账号（资源统计 &lt;account&gt;.jsonl 与商店页 shop_pages-&lt;account&gt;.jsonl 合并，
+    /// 同一账号只出现一次；P-174）。
+    /// </summary>
     public static IReadOnlyList<string> ListAccounts()
     {
         try
@@ -61,6 +64,10 @@ public static class ResourceStatsStore
 
             return Directory.EnumerateFiles(DirectoryPath, "*.jsonl")
                 .Select(Path.GetFileNameWithoutExtension)
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Select(name => name!.StartsWith(ShopPageStatsStore.FilePrefix, StringComparison.OrdinalIgnoreCase)
+                    ? name.Substring(ShopPageStatsStore.FilePrefix.Length)
+                    : name)
                 .Where(name => !string.IsNullOrWhiteSpace(name))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
