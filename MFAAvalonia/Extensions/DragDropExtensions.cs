@@ -13,6 +13,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit.Utils;
 using MFAAvalonia.Helper;
+using MFAAvalonia.Helper.ValueType;
 using MFAAvalonia.ViewModels.Pages;
 using MFAAvalonia.Views.UserControls;
 using Microsoft.VisualBasic;
@@ -383,6 +384,8 @@ public class DragDropExtensions
         data.Add(item);
 
         // Win32 拖放会运行嵌套消息循环，必须在调用前阻止 PointerMoved 重入。
+        var startVm = ((IList?)listBox.ItemsSource)?[sourceItem] as Helper.ValueType.DragItemViewModel;
+        LoggerHelper.Info($"[任务拖动] 开始拖动 index={sourceItem} item={startVm?.Name} isGroup={startVm?.IsGroupHeader ?? false} group={startVm?.QueueGroupName}");
         SetIsDragging(listBox, true);
         ClearDragState(listBox);
         e.Handled = true;
@@ -450,6 +453,7 @@ public class DragDropExtensions
 
     private static void OnDrop(object? sender, DragEventArgs e)
     {
+        LoggerHelper.Info("[任务拖动] 收到 Drop");
         if (sender is not ListBox listBox || listBox.ItemsSource is not IList items || !e.DataTransfer.TryGetText(out string sourceIndexStr) || !int.TryParse(sourceIndexStr, out int sourceIndex))
             return;
 
@@ -479,6 +483,7 @@ public class DragDropExtensions
             }
 
             ApplyGroupMovePlan(items, dragGroup, groupPlan.Value);
+            LoggerHelper.Info($"[任务拖动] 整组移动 group={dragGroup} insert={groupPlan.Value.InsertIndex} count={groupPlan.Value.Count}");
             e.DragEffects = DragDropEffects.Move;
             e.Handled = true;
             ClearAdorner(listBox);
@@ -486,6 +491,20 @@ public class DragDropExtensions
         }
 
         // 非法落点（同位置 / 越界 / 资源预设项限制）不再静默丢弃，给出可见提示。
+        // 组标题只能整组拖动：走到这里说明 TryGetGroupDrag 没认出来（例如组名为空），
+        // 绝不能再按单行搬运，否则会把组标题连同首个子项当成普通任务挪进别的组。
+        if (items[sourceIndex] is DragItemViewModel { IsGroupHeader: true } strayHeader)
+        {
+            LoggerHelper.Warn($"[任务拖动] 组标题未能整组拖动，按无效落点处理 group={strayHeader.QueueGroupName} src={sourceIndex}");
+            ToastHelper.Warn(
+                LangKeys.TaskDragRejectedTitle.ToLocalization(),
+                LangKeys.TaskDragRejectedContent.ToLocalization());
+            e.DragEffects = DragDropEffects.None;
+            e.Handled = true;
+            ClearAdorner(listBox);
+            return;
+        }
+
         if (!TryPlanDrop(items, sourceIndex, targetIndex, out var plan))
         {
             ToastHelper.Warn(
@@ -498,6 +517,7 @@ public class DragDropExtensions
         }
 
         ApplyDropPlan(listBox, items, sourceIndex, plan);
+        LoggerHelper.Info($"[任务拖动] 单行移动 src={sourceIndex} insert={plan.InsertIndex} group={plan.NewGroupName}");
         e.DragEffects = DragDropEffects.Move;
         e.Handled = true;
         ClearAdorner(listBox);

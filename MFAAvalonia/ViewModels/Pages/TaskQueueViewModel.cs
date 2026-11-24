@@ -93,6 +93,12 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
 
         // Re-initialize with the correct processor since base constructor might have used Current
         Initialize();
+
+        // 2026-11-25：集合实例可能被整体替换（RootView.ClearTasks / Instances 刷新），
+        // 这里再做一次幂等订阅，保证「顺序一变就落盘」不依赖替换顺序。
+        TaskItemViewModels.CollectionChanged -= OnTaskItemCollectionChanged;
+        TaskItemViewModels.CollectionChanged += OnTaskItemCollectionChanged;
+        LoggerHelper.Info($"[任务顺序] 已订阅集合变化 count={TaskItemViewModels.Count}");
     }
 
     private string InstanceName => MaaProcessorManager.Instance.GetInstanceName(Processor.InstanceId);
@@ -694,10 +700,15 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
     private void OnTaskItemCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         RefreshTaskGroups();
-        if (ConfigurationManager.IsSwitching) return;
+        if (ConfigurationManager.IsSwitching)
+        {
+            LoggerHelper.Info($"[任务顺序] 切换实例中，暂不落盘 action={e.Action}");
+            return;
+        }
         // P-162 ③：顺序/分组一变就立刻落盘，避免进程被强杀后丢掉手动排好的顺序。
         // 走既有 InstanceConfiguration 保存路径，不新增文件。
         Processor.InstanceConfiguration.SetValue(ConfigurationKeys.TaskItems, BuildPersistableTaskItems(TaskItemViewModels));
+        LoggerHelper.Info($"[任务顺序] 落盘 action={e.Action} count={TaskItemViewModels.Count} err={JsonHelper.LastSaveError ?? "-"}");
     }
 
     /// <summary>
