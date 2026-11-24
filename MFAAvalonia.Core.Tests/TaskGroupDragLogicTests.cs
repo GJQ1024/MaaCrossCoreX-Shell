@@ -62,9 +62,9 @@ public class TaskGroupDragLogicTests
     {
         var spans = Spans("A", "A", "B", "B", "C");
 
-        // 缝隙 1 = A 的第二项之前，落在 A 区间内部 => 视为“放到 A 后面”
-        Assert.Equal(("A", true), TaskGroupDragLogic.ResolveDropTarget(spans, 1, 5));
-        Assert.Equal(("B", true), TaskGroupDragLogic.ResolveDropTarget(spans, 3, 5));
+        // 缝隙 1 / 3 落在组内部：落位等价于“放到后一组之前”，统一返回后一组
+        Assert.Equal(("B", false), TaskGroupDragLogic.ResolveDropTarget(spans, 1, 5));
+        Assert.Equal(("C", false), TaskGroupDragLogic.ResolveDropTarget(spans, 3, 5));
         Assert.Equal(("C", false), TaskGroupDragLogic.ResolveDropTarget(spans, 4, 5));
     }
 
