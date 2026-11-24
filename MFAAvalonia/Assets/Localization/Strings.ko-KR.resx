@@ -2273,6 +2273,8 @@
   <data name="ExportLogSplitArchive" xml:space="preserve">
       <value>로그를 분할 아카이브로 내보내기</value>
   </data>
+  <data name="TaskDragRejectedTitle" xml:space="preserve"><value>작업 순서를 변경할 수 없습니다</value></data>
+  <data name="TaskDragRejectedContent" xml:space="preserve"><value>이 위치에는 놓을 수 없습니다. 다른 작업 사이에 놓아 주세요.</value></data>
 </root>
 
 

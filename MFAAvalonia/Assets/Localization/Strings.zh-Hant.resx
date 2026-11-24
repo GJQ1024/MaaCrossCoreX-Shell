@@ -2338,6 +2338,8 @@
   <data name="ExportLogSplitArchive" xml:space="preserve">
       <value>日誌導出分卷</value>
   </data>
+  <data name="TaskDragRejectedTitle" xml:space="preserve"><value>無法調整任務順序</value></data>
+  <data name="TaskDragRejectedContent" xml:space="preserve"><value>這個位置放不下，請拖到其他任務之間。</value></data>
  </root>
 
 

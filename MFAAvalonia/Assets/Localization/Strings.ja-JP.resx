@@ -2312,4 +2312,6 @@
   <data name="ExportLogSplitArchive" xml:space="preserve">
     <value>ログを分割アーカイブとしてエクスポート</value>
   </data>
+  <data name="TaskDragRejectedTitle" xml:space="preserve"><value>タスクの順序を変更できません</value></data>
+  <data name="TaskDragRejectedContent" xml:space="preserve"><value>この位置には配置できません。他のタスクの間にドロップしてください。</value></data>
 </root>

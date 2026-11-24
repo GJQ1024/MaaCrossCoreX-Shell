@@ -25,5 +25,7 @@
     <Compile Include="../MFAAvalonia/Helper/AdbDeviceJson.cs" Link="AdbDeviceJson.cs" />
     <Compile Include="../MFAAvalonia/Helper/Converters/UniversalEnumConverter.cs" Link="UniversalEnumConverter.cs" />
     <Compile Include="../MFAAvalonia/Helper/TaskManager.cs" Link="TaskManager.cs" />
+    <Compile Include="../MFAAvalonia/Helper/TaskDragLogic.cs" Link="TaskDragLogic.cs" />
+    <Compile Include="../MFAAvalonia/Helper/TaskQueueLayoutLogic.cs" Link="TaskQueueLayoutLogic.cs" />
   </ItemGroup>
 </Project>

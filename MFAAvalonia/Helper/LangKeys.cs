@@ -368,6 +368,8 @@ public static class LangKeys
 	public static readonly string TaskStopped = "TaskStopped";
 	public static readonly string TaskAddedToast = "TaskAddedToast";
 	public static readonly string TaskDeletedToast = "TaskDeletedToast";
+	public static readonly string TaskDragRejectedContent = "TaskDragRejectedContent";
+	public static readonly string TaskDragRejectedTitle = "TaskDragRejectedTitle";
 	public static readonly string TaskRemarkMenu = "TaskRemarkMenu";
 	public static readonly string TaskRemarkTitle = "TaskRemarkTitle";
 	public static readonly string TaskRename = "TaskRename";

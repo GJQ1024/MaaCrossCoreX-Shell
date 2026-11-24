@@ -675,29 +675,48 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
         value.CollectionChanged += OnTaskItemCollectionChanged;
         RefreshTaskGroups();
         if (ConfigurationManager.IsSwitching) return;
-        Processor.InstanceConfiguration.SetValue(ConfigurationKeys.TaskItems, value.Where(model => !model.IsResourceOptionItem).Select(model => model.InterfaceItem).ToList());
+        Processor.InstanceConfiguration.SetValue(ConfigurationKeys.TaskItems, BuildPersistableTaskItems(value));
     }
 
     private void OnTaskItemCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         RefreshTaskGroups();
+        if (ConfigurationManager.IsSwitching) return;
+        // P-162 ③：顺序/分组一变就立刻落盘，避免进程被强杀后丢掉手动排好的顺序。
+        // 走既有 InstanceConfiguration 保存路径，不新增文件。
+        Processor.InstanceConfiguration.SetValue(ConfigurationKeys.TaskItems, BuildPersistableTaskItems(TaskItemViewModels));
     }
 
     /// <summary>
-    /// 按队列当前顺序刷新分组标题：仅在连续同组任务的第一项上显示标题。
+    /// P-162：持久化用任务列表。跨组拖放产生的分组覆盖只写进 InterfaceItem 的副本，
+    /// 既保留手动排序，也不会改动界面实例与 interface 原始定义。
+    /// </summary>
+    private static List<MaaInterface.MaaInterfaceTask?> BuildPersistableTaskItems(IEnumerable<DragItemViewModel> items) =>
+        items.Where(model => !model.IsResourceOptionItem)
+            .Select(model => model.GetPersistableInterfaceItem())
+            .ToList();
+
+    /// <summary>
+    /// 按队列当前顺序刷新分组标题：允许跨组拖放后组的顺序可能非连续（A,B,A,B），
+    /// 这里每组只在第一次出现的位置出一次标题（P-162）。
     /// 只影响显示，不改变队列顺序与执行语义；无 group 字段的任务保持平铺。
     /// </summary>
     public void RefreshTaskGroups()
     {
-        string? previousGroup = null;
-        foreach (var item in TaskItemViewModels)
+        var items = TaskItemViewModels;
+        var groupNames = new List<string?>(items.Count);
+        foreach (var item in items)
+            groupNames.Add(item.QueueGroupName);
+
+        var headers = TaskQueueLayoutLogic.ComputeGroupHeaders(groupNames);
+        for (var i = 0; i < items.Count; i++)
         {
-            var group = item.QueueGroupName;
-            var isHeader = group != null && !string.Equals(group, previousGroup, StringComparison.Ordinal);
+            var item = items[i];
+            var group = groupNames[i];
+            var isHeader = i < headers.Length && headers[i];
             item.IsGroupHeader = isHeader;
             item.GroupLabel = isHeader ? ResolveTaskGroupLabel(group!) : string.Empty;
             item.IsGroupCollapsed = group != null && !IsTaskGroupExpanded(group);
-            previousGroup = group;
         }
     }
 

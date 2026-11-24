@@ -416,8 +416,8 @@ public class DragDropExtensions
 
         if (targetIndex == -1 || sourceIndex == -1) return;
 
-        // 检查拖放操作是否有效
-        if (!IsValidDragDropOperation(items, sourceIndex, targetIndex))
+        // 检查拖放落点是否有效（跨组合法；无效落点在 OnDrop 时给可见提示）
+        if (!TryPlanDrop(items, sourceIndex, targetIndex, out _))
         {
             e.DragEffects = DragDropEffects.None;
             e.Handled = true;
@@ -446,60 +446,60 @@ public class DragDropExtensions
         var position = e.GetPosition(listBox);
         var targetIndex = GetTargetIndex(listBox, position);
 
-        // 检查是否涉及资源预设配置项
-        if (!IsValidDragDropOperation(items, sourceIndex, targetIndex))
+        // 非法落点（同位置 / 越界 / 资源预设项限制）不再静默丢弃，给出可见提示。
+        if (!TryPlanDrop(items, sourceIndex, targetIndex, out var plan))
         {
+            ToastHelper.Warn(
+                LangKeys.TaskDragRejectedTitle.ToLocalization(),
+                LangKeys.TaskDragRejectedContent.ToLocalization());
+            e.DragEffects = DragDropEffects.None;
+            e.Handled = true;
             ClearAdorner(listBox);
             return;
         }
 
-        if (sourceIndex >= 0 && targetIndex >= 0 && sourceIndex != targetIndex)
-        {
-            if (GetEnableAnimation(listBox))
-            {
-                _ = MoveWithAnimation(listBox, items, sourceIndex, targetIndex);
-            }
-            else
-            {
-                items.MoveTo(sourceIndex, targetIndex);
-            }
-        }
+        ApplyDropPlan(listBox, items, sourceIndex, plan);
+        e.DragEffects = DragDropEffects.Move;
+        e.Handled = true;
         ClearAdorner(listBox);
     }
 
     /// <summary>
-    /// 检查拖放操作是否有效（资源预设配置项不能被移动，也不能移动到资源预设配置项的位置）
+    /// P-162：把一次拖放换算成落点规划。跨组落点合法，落点所在组即该项的新组；
+    /// 具体换算（含“相邻下移真的交换”）在 TaskDragLogic 里，是纯函数、有单元测试。
     /// </summary>
-    private static bool IsValidDragDropOperation(IList items, int sourceIndex, int targetIndex)
+    private static bool TryPlanDrop(IList items, int sourceIndex, int targetIndex, out TaskDropPlan plan)
     {
-        if (sourceIndex < 0 || targetIndex < 0 || sourceIndex >= items.Count)
-            return false;
+        var groupNames = new List<string?>(items.Count);
+        for (var i = 0; i < items.Count; i++)
+            groupNames.Add((items[i] as Helper.ValueType.DragItemViewModel)?.QueueGroupName);
 
-        // 检查源项是否是资源预设配置项
-        if (items[sourceIndex] is Helper.ValueType.DragItemViewModel sourceItem && sourceItem.IsResourceOptionItem)
-            return false;
+        // 资源预设配置项不能被移动，也不能被挤到后面。
+        var sourceLocked = sourceIndex >= 0 && sourceIndex < items.Count
+                           && items[sourceIndex] is Helper.ValueType.DragItemViewModel { IsResourceOptionItem: true };
+        var firstSlotLocked = items.Count > 0
+                              && items[0] is Helper.ValueType.DragItemViewModel { IsResourceOptionItem: true };
 
-        // 检查第一个项是否是资源预设配置项，如果是，则不允许移动到第一个位置
-        if (targetIndex == 0 && items.Count > 0 && items[0] is Helper.ValueType.DragItemViewModel firstItem && firstItem.IsResourceOptionItem)
-            return false;
-
-        // 分组约束：只允许落在同组任务的相邻位置，避免跨组拖动破坏分组区间。
-        // 队列中没有任何分组任务时（旧 interface.json）保持原有行为。
-        if (items.OfType<Helper.ValueType.DragItemViewModel>().Any(item => item.QueueGroupName != null))
-        {
-            var anchorIndex = Math.Min(targetIndex, items.Count - 1);
-            if (anchorIndex < 0)
-                return false;
-
-            var sourceGroup = (items[sourceIndex] as Helper.ValueType.DragItemViewModel)?.QueueGroupName;
-            var anchorGroup = (items[anchorIndex] as Helper.ValueType.DragItemViewModel)?.QueueGroupName;
-            if (!string.Equals(sourceGroup, anchorGroup, StringComparison.Ordinal))
-                return false;
-        }
-
-        return true;
+        plan = TaskDragLogic.PlanTaskDrop(groupNames, sourceIndex, targetIndex, sourceLocked, firstSlotLocked);
+        return plan.IsValid;
     }
 
+    /// <summary>
+    /// P-162：按规划落位，并把落点所在组写回被拖动的任务（跨组拖放）。
+    /// </summary>
+    private static void ApplyDropPlan(ListBox listBox, IList items, int sourceIndex, TaskDropPlan plan)
+    {
+        var dragged = items[sourceIndex] as Helper.ValueType.DragItemViewModel;
+
+        // 先写分组再移动：集合变更触发的 RefreshTaskGroups 会按新组出表头。
+        if (dragged is { IsResourceOptionItem: false })
+            dragged.SetQueueGroupOverride(plan.NewGroupName);
+
+        if (GetEnableAnimation(listBox))
+            _ = MoveWithAnimation(listBox, items, sourceIndex, plan.InsertIndex);
+        else
+            items.MoveToInsertPosition(sourceIndex, plan.InsertIndex);
+    }
 
     async private static Task AnimateItemMovement(ListBoxItem item, double startY, double endY, double duration = 400)
     {
@@ -549,14 +549,14 @@ public class DragDropExtensions
         await completionSource.Task;
     }
 
-    async private static Task MoveWithAnimation(ListBox listBox, IList items, int sourceIndex, int targetIndex)
+    async private static Task MoveWithAnimation(ListBox listBox, IList items, int sourceIndex, int insertIndex)
     {
         listBox.UpdateLayout();
         Dispatcher.UIThread.RunJobs();
 
         var beforePositions = CaptureItemPositions(listBox);
 
-        items.MoveTo(sourceIndex, targetIndex);
+        items.MoveToInsertPosition(sourceIndex, insertIndex);
 
         listBox.UpdateLayout();
         Dispatcher.UIThread.RunJobs();

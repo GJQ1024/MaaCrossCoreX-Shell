@@ -188,8 +188,6 @@ public partial class TaskQueueView : UserControl
 
     private void ClearUnsupportedSelection()
     {
-        UpdateTaskItemContainerVisibility();
-
         if (DataContext is not TaskQueueViewModel vm || TaskListBox == null)
         {
             return;
@@ -222,19 +220,6 @@ public partial class TaskQueueView : UserControl
         if (fallbackItem != null)
         {
             fallbackItem.EnableSetting = true;
-        }
-    }
-
-    private void UpdateTaskItemContainerVisibility()
-    {
-        if (TaskListBox == null)
-        {
-            return;
-        }
-
-        foreach (var container in TaskListBox.GetVisualDescendants().OfType<ListBoxItem>())
-        {
-            container.IsVisible = container.DataContext is not DragItemViewModel item || item.IsTaskSupported;
         }
     }
 

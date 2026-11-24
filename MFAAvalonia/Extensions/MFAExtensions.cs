@@ -445,33 +445,66 @@ public static class MFAExtensions
     /// <summary>
     /// 安全移动元素的扩展方法（泛型版本）
     /// </summary>
-    /// <param name="targetIndex">目标位置索引应先于实际插入位置</param>
-    /// <remarks>当移动方向为向后移动时，实际插入位置会比targetIndex大1[8](@ref)</remarks>
+    /// <param name="targetIndex">目标缝隙下标（0..Count）：k 表示落在第 k 项之前</param>
     public static void MoveTo<T>(this IList<T> list, int sourceIndex, int targetIndex) where T : class
     {
         ValidateIndexes(list, sourceIndex, targetIndex);
-        if (sourceIndex == targetIndex) return;
-
-        var item = list[sourceIndex];
-
-        list.RemoveAt(sourceIndex);
-
-        list.Insert(targetIndex > sourceIndex ? targetIndex - 1 : targetIndex, item);
+        MoveToCore(list, sourceIndex, targetIndex);
     }
 
     /// <summary>
     /// 安全移动元素的扩展方法（非泛型版本）
     /// </summary>
+    /// <param name="targetIndex">目标缝隙下标（0..Count）：k 表示落在第 k 项之前</param>
     public static void MoveTo(this IList list, int sourceIndex, int targetIndex)
     {
         ValidateIndexes(list, sourceIndex, targetIndex);
-        if (sourceIndex == targetIndex) return;
+        MoveToCore(list, sourceIndex, targetIndex);
+    }
+
+    /// <summary>
+    /// P-162 ②：把“目标缝隙”换算成移除之后的插入下标再落位。
+    /// 旧写法 targetIndex - 1 在拖到紧邻下一位置时会算回原位（零位移 = “拉不动”），
+    /// 换算与相邻交换规则统一放在 TaskDragLogic.ComputeInsertIndex（纯函数，有单元测试）。
+    /// </summary>
+    private static void MoveToCore(IList list, int sourceIndex, int targetIndex)
+    {
+        var insertIndex = TaskDragLogic.ComputeInsertIndex(sourceIndex, targetIndex, list.Count);
+        if (insertIndex < 0)
+            return;
 
         var item = list[sourceIndex];
-
         list.RemoveAt(sourceIndex);
+        list.Insert(insertIndex, item);
+    }
 
-        list.Insert(targetIndex > sourceIndex ? targetIndex - 1 : targetIndex, item);
+    private static void MoveToCore<T>(IList<T> list, int sourceIndex, int targetIndex) where T : class
+    {
+        var insertIndex = TaskDragLogic.ComputeInsertIndex(sourceIndex, targetIndex, list.Count);
+        if (insertIndex < 0)
+            return;
+
+        var item = list[sourceIndex];
+        list.RemoveAt(sourceIndex);
+        list.Insert(insertIndex, item);
+    }
+
+    /// <summary>
+    /// 按“移除之后的插入下标”直接落位；拖放规划（TaskDropPlan.InsertIndex）走这条路径。
+    /// </summary>
+    public static void MoveToInsertPosition(this IList list, int sourceIndex, int insertIndex)
+    {
+        if (sourceIndex < 0 || sourceIndex >= list.Count)
+            throw new ArgumentOutOfRangeException(nameof(sourceIndex), "源索引越界");
+        if (insertIndex < 0 || insertIndex >= list.Count)
+            throw new ArgumentOutOfRangeException(nameof(insertIndex), "插入索引越界");
+
+        if (insertIndex == sourceIndex)
+            return;
+
+        var item = list[sourceIndex];
+        list.RemoveAt(sourceIndex);
+        list.Insert(insertIndex, item);
     }
 
     // 扩展方法：范围判断

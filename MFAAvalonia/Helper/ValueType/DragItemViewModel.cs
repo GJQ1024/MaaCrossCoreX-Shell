@@ -195,12 +195,47 @@ public partial class DragItemViewModel : ObservableObject
     /// 无分组或非任务项返回 null。
     /// </summary>
     [JsonIgnore]
-    public string? QueueGroupName => InterfaceItem?.Group?.FirstOrDefault(group => !string.IsNullOrWhiteSpace(group));
+    public string? QueueGroupName => _hasQueueGroupOverride
+        ? _queueGroupOverride
+        : InterfaceItem?.Group?.FirstOrDefault(group => !string.IsNullOrWhiteSpace(group));
+
+    private bool _hasQueueGroupOverride;
+    private string? _queueGroupOverride;
+
+    /// <summary>
+    /// P-162：允许跨组拖放后，任务的新组由落点推导并记录在这里。
+    /// null 表示明确落到未分组区域；没设置过时回落到 interface 定义的分组。
+    /// </summary>
+    public void SetQueueGroupOverride(string? groupName)
+    {
+        _hasQueueGroupOverride = true;
+        _queueGroupOverride = string.IsNullOrWhiteSpace(groupName) ? null : groupName;
+        OnPropertyChanged(nameof(QueueGroupName));
+    }
+
+    /// <summary>
+    /// P-162：取用于持久化的 InterfaceItem。分组覆盖只改副本，界面实例的选项状态不受影响。
+    /// </summary>
+    public MaaInterface.MaaInterfaceTask? GetPersistableInterfaceItem()
+    {
+        if (!_hasQueueGroupOverride || InterfaceItem == null)
+            return InterfaceItem;
+
+        var clone = InterfaceItem.Clone();
+        if (clone == null)
+            return InterfaceItem;
+
+        clone.Group = _queueGroupOverride == null ? null : [_queueGroupOverride];
+        return clone;
+    }
 
     /// <summary>
     /// 是否承担所在分组区间的标题，由 TaskQueueViewModel.RefreshTaskGroups 统一计算。
     /// </summary>
-    [ObservableProperty] [JsonIgnore] private bool _isGroupHeader;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsQueueContainerVisible))]
+    [JsonIgnore]
+    private bool _isGroupHeader;
 
     /// <summary>
     /// 所在分组当前是否折叠。仅影响界面显示，不影响勾选与执行。
@@ -221,7 +256,8 @@ public partial class DragItemViewModel : ObservableObject
     /// <summary>
     /// 折叠时保留承担标题的那一行，组内其余行不占位。
     /// </summary>
-    [JsonIgnore] public bool IsQueueContainerVisible => IsGroupHeader || !IsGroupCollapsed;
+    [JsonIgnore] public bool IsQueueContainerVisible =>
+        TaskQueueLayoutLogic.IsQueueContainerVisible(IsTaskSupported, IsGroupHeader, IsGroupCollapsed);
 
     [ObservableProperty] private bool _isVisible = true;
 
@@ -260,7 +296,10 @@ public partial class DragItemViewModel : ObservableObject
     /// <summary>
     /// 指示任务是否同时支持当前资源包与控制器。
     /// </summary>
-    [ObservableProperty] [JsonIgnore] private bool _isTaskSupported = true;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsQueueContainerVisible))]
+    [JsonIgnore]
+    private bool _isTaskSupported = true;
 
     /// <summary>
     /// 检查任务是否支持指定的资源包
@@ -509,6 +548,8 @@ public partial class DragItemViewModel : ObservableObject
         clone.IsResourceSupported = this.IsResourceSupported;
         clone.IsControllerSupported = this.IsControllerSupported;
         clone.IsTaskSupported = this.IsTaskSupported;
+        if (_hasQueueGroupOverride)
+            clone.SetQueueGroupOverride(_queueGroupOverride);
         clone.ResolvedIcon = this.ResolvedIcon;
         clone.HasIcon = this.HasIcon;
         clone.IsResourceOptionItem = this.IsResourceOptionItem;

@@ -2350,6 +2350,8 @@ Update using this archive?</value>
   <data name="ExportLogSplitArchive" xml:space="preserve">
       <value>Export log as split archive</value>
   </data>
+  <data name="TaskDragRejectedTitle" xml:space="preserve"><value>Cannot reorder task</value></data>
+  <data name="TaskDragRejectedContent" xml:space="preserve"><value>That position is unavailable. Drop the task between other tasks.</value></data>
 </root>
 
 
