@@ -2314,4 +2314,6 @@
   </data>
   <data name="TaskDragRejectedTitle" xml:space="preserve"><value>タスクの順序を変更できません</value></data>
   <data name="TaskDragRejectedContent" xml:space="preserve"><value>この位置には配置できません。他のタスクの間にドロップしてください。</value></data>
+  <data name="ValidationSkippedTasks" xml:space="preserve"><value>{0} 件のタスクはオプション検証に失敗したためスキップされました。残りのタスクは通常どおり開始します。</value></data>
+  <data name="ValidationAllTasksSkipped" xml:space="preserve"><value>選択したすべてのタスクがオプション検証に失敗したため、何も開始しませんでした。</value></data>
 </root>

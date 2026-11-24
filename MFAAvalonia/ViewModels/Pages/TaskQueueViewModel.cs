@@ -166,6 +166,17 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
 
     public bool Idle => !IsRunning;
 
+    // P-181：启动前选项校验失败时，面板常驻的红字提示与逐条失败项（不只写日志）
+    [ObservableProperty]
+    private bool _hasValidationBanner;
+
+    [ObservableProperty]
+    private string? _validationBannerTitle;
+
+    public ObservableCollection<TaskValidationFailure> ValidationFailures { get; } = new();
+
+    private readonly List<(DragItemViewModel Task, string Message)> _pendingValidationSkips = new();
+
     public long BeginTaskRun(IReadOnlyCollection<DragItemViewModel> tasks, bool retainCompletedStates = false,
         IReadOnlyCollection<DragItemViewModel>? retainedCompletedTasks = null)
     {
@@ -202,6 +213,8 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
                     ? item.InterfaceItem.RepeatCount ?? 1
                     : 1;
             }
+
+            ApplyPendingValidationSkips(runId);
 
             PublishPlatformRunProgress(runId, LangKeys.Running.ToLocalization());
             return runId;
@@ -825,41 +838,99 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
             return;
         }
 
-        // 验证所有已勾选任务的 input 选项
-        var failedTasks = new List<string>();
+        // P-181：逐任务收集选项校验失败，不再"命中第一个就整队不启动"。
+        // 校验规则本身不变（仍走 TaskOptionValidator 的 input verify 正则 + case 子选项白名单），
+        // 只是把结果按任务聚合：非法任务 fail-closed 跳过，合法任务照常进入队列。
         foreach (var task in TaskItemViewModels)
-        {
             task.HasValidationError = false;
-            if (!task.IsChecked) continue;
 
-            var options = task.IsResourceOptionItem
-                ? task.ResourceItem?.SelectOptions
-                : task.InterfaceItem?.Option;
-            if (options == null) continue;
-
-            EnsureDefaultOptionValues(options);
-            var error = ValidateOptionsRecursive(options);
-            if (error != null)
-            {
-                task.HasValidationError = true;
-                failedTasks.Add($"{task.Name}: {error}");
-            }
-        }
-
-        if (failedTasks.Count > 0)
-        {
-            ToastHelper.Warn(LangKeys.CannotStart.ToLocalization(), string.Join("\n", failedTasks));
-            return;
-        }
+        var selectedTasks = TaskItemViewModels.Where(task => task.IsChecked).ToList();
 
         if (PlatformControllerFactory.CanInitializeWithoutDevice && Processor.MaaTasker?.Controller == null)
             LoggerHelper.Info("平台控制器尚未初始化，将在任务启动时自动创建。");
 
+        if (selectedTasks.Count == 0)
+        {
+            // P-132：空队列也是起跑入口之一，仍要走一次设备门禁，避免从这里绕过确认。
+            if (needsDeviceTarget && !deferDeviceGateUntilSoftwareStarts && !EnsureDeviceTargetConfirmed())
+                return;
+
+            Processor.Start();
+            return;
+        }
+
+        var candidates = new List<TaskOptionCandidate>(selectedTasks.Count);
+        var candidateTasks = new List<DragItemViewModel>(selectedTasks.Count);
+        var nameCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var task in selectedTasks)
+        {
+            var options = task.IsResourceOptionItem ? task.ResourceItem?.SelectOptions : task.InterfaceItem?.Option;
+            EnsureDefaultOptionValues(options);
+
+            var baseName = task.InterfaceItem?.Name ?? task.Name ?? string.Empty;
+            nameCounts.TryGetValue(baseName, out var seen);
+            nameCounts[baseName] = seen + 1;
+            var displayName = seen == 0 ? baseName : $"{baseName} #{seen + 1}";
+
+            candidateTasks.Add(task);
+            candidates.Add(new TaskOptionCandidate(displayName, options?.ToList()));
+        }
+
+        var failures = TaskOptionValidator.CollectFailures(candidates, ResolveOptionDefinition);
+
+        var skippedTasks = new List<(DragItemViewModel Task, string Message)>();
+        var validTasks = new List<DragItemViewModel>(candidateTasks.Count);
+        var failureIndex = 0;
+        for (var i = 0; i < candidateTasks.Count; i++)
+        {
+            var task = candidateTasks[i];
+            TaskValidationFailure? failure = failureIndex < failures.Count
+                && failures[failureIndex].TaskName == candidates[i].TaskName
+                    ? failures[failureIndex++]
+                    : null;
+            if (failure == null)
+            {
+                validTasks.Add(task);
+                continue;
+            }
+
+            task.HasValidationError = true;
+            skippedTasks.Add((task, failure.ToString()));
+            using var validationScope = BeginUiLogScope("StartTaskValidation");
+            LoggerHelper.Warning($"任务选项校验未通过，已跳过该任务：{failure}");
+        }
+
+        UpdateValidationBanner(failures, skippedTasks.Count, validTasks.Count);
+
+        if (skippedTasks.Count > 0)
+            LogStartBlocked($"启动任务被跳过：{skippedTasks.Count} 个任务的选项校验未通过，合法任务 {validTasks.Count} 个");
+
+        if (validTasks.Count == 0)
+        {
+            ClearPendingValidationSkips();
+            ToastHelper.Warn(LangKeys.CannotStart.ToLocalization(), LangKeys.ValidationAllTasksSkipped.ToLocalization());
+            return;
+        }
+
         // P-132：所有起跑入口（手动 / 全局启动 / 命令行自启）都经过这里。
+        // 放在两条起跑分支之前，保证「不过门禁就绝不启动任何任务」，也覆盖空跳过的常规路径。
         if (needsDeviceTarget && !deferDeviceGateUntilSoftwareStarts && !EnsureDeviceTargetConfirmed())
             return;
 
-        Processor.Start();
+        if (skippedTasks.Count == 0)
+        {
+            Processor.Start();
+            return;
+        }
+
+        // 只有确实跳过了任务才走"启动指定子集"的路径（并显式要求复用续跑语义）；无失败时仍用 Processor.Start()。
+        ClearPendingValidationSkips();
+        lock (_pendingValidationSkips)
+            _pendingValidationSkips.AddRange(skippedTasks);
+
+        ToastHelper.Warn(LangKeys.CannotStart.ToLocalization(),
+            LangKeys.ValidationSkippedTasks.ToLocalizationFormatted(false, skippedTasks.Count.ToString()));
+        Processor.Start(validTasks, applyResumeFilter: true);
     }
 
     // ===== P-132 设备门禁 =====
@@ -1051,36 +1122,64 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
         Processor.Stop(MFATask.MFATaskStatus.STOPPED, action: action);
     }
 
-    private static string? ValidateOptionsRecursive(IEnumerable<MaaInterface.MaaInterfaceSelectOption> options)
+    private static MaaInterface.MaaInterfaceOption? ResolveOptionDefinition(string name) =>
+        MaaProcessor.Interface?.Option != null && MaaProcessor.Interface.Option.TryGetValue(name, out var optDef)
+            ? optDef
+            : null;
+
+    private void UpdateValidationBanner(IReadOnlyList<TaskValidationFailure> failures, int skippedCount, int validCount)
     {
-        foreach (var selectOption in options)
+        ValidationFailures.Clear();
+        foreach (var failure in failures)
+            ValidationFailures.Add(failure);
+
+        if (failures.Count == 0)
         {
-            if (string.IsNullOrEmpty(selectOption.Name)) continue;
-            if (MaaProcessor.Interface?.Option?.TryGetValue(selectOption.Name, out var optDef) != true) continue;
-
-            if (optDef.IsInput)
-            {
-                var result = optDef.ValidateAllInputs(selectOption.Data);
-                if (!result.IsValid) return result.ErrorMessage;
-            }
-
-            if (selectOption.SubOptions is { Count: > 0 } && optDef.Cases != null)
-            {
-                var index = selectOption.Index ?? 0;
-                if (index >= 0 && index < optDef.Cases.Count)
-                {
-                    var selectedCase = optDef.Cases[index];
-                    if (selectedCase.Option is { Count: > 0 })
-                    {
-                        var activeNames = new HashSet<string>(selectedCase.Option);
-                        var subError = ValidateOptionsRecursive(
-                            selectOption.SubOptions.Where(s => activeNames.Contains(s.Name ?? string.Empty)));
-                        if (subError != null) return subError;
-                    }
-                }
-            }
+            HasValidationBanner = false;
+            ValidationBannerTitle = null;
+            return;
         }
-        return null;
+
+        HasValidationBanner = true;
+        ValidationBannerTitle = validCount > 0
+            ? LangKeys.ValidationSkippedTasks.ToLocalizationFormatted(false, skippedCount.ToString())
+            : LangKeys.ValidationAllTasksSkipped.ToLocalization();
+        LoggerHelper.Info($"校验提示面板：标题={ValidationBannerTitle}，失败任务={ValidationFailures.Count} 个，失败项={ValidationFailures.Sum(failure => failure.Issues.Count)} 条");
+    }
+
+    [RelayCommand]
+    private void DismissValidationBanner()
+    {
+        ValidationFailures.Clear();
+        HasValidationBanner = false;
+        ValidationBannerTitle = null;
+    }
+
+    private void ClearPendingValidationSkips()
+    {
+        lock (_pendingValidationSkips)
+            _pendingValidationSkips.Clear();
+    }
+
+    private void ApplyPendingValidationSkips(long runId)
+    {
+        List<(DragItemViewModel Task, string Message)> skips;
+        lock (_pendingValidationSkips)
+        {
+            if (_pendingValidationSkips.Count == 0) return;
+            skips = new List<(DragItemViewModel Task, string Message)>(_pendingValidationSkips);
+            _pendingValidationSkips.Clear();
+        }
+
+        foreach (var (task, message) in skips)
+        {
+            task.RunId = runId;
+            task.RunElapsed = TimeSpan.Zero;
+            task.RunStartedAt = null;
+            task.RunErrorMessage = message;
+            task.RunState = TaskRunState.Skipped;
+            LoggerHelper.Info($"任务运行状态置为已跳过：{task.Name}（{message}）");
+        }
     }
 
     private static void EnsureDefaultOptionValues(IEnumerable<MaaInterface.MaaInterfaceSelectOption>? options)

@@ -341,8 +341,8 @@
     </UserControl.Styles>
 
 
-    <!-- 主布局：两行结构 -->
-    <Grid ClipToBounds="False" Margin="0,0,0,0" RowDefinitions="Auto,*" x:Name="MainGrid">
+    <!-- 主布局：三行结构（工具栏 / 校验提示 / 任务区） -->
+    <Grid ClipToBounds="False" Margin="0,0,0,0" RowDefinitions="Auto,Auto,*" x:Name="MainGrid">
 
         <!-- 第一行：顶部工具栏（资源选择 + 连接设置） -->
         <suki:GlassCard Grid.Row="0" Margin="15,15,15,5" Padding="12,8" IsAnimated="False" Classes="ScenicPanel">
@@ -999,7 +999,46 @@
             </Grid>
         </suki:GlassCard>
 
-        <dashboard:DashboardCardGrid Grid.Row="1" Margin="-5 -2 -5 -5"
+        <!-- P-181：启动前选项校验失败时，面板上常驻列出被跳过的任务、选项与原因（不只写日志） -->
+        <Border Grid.Row="1"
+                Margin="15,0,15,5"
+                Padding="12,10"
+                CornerRadius="8"
+                Background="#1AE85D75"
+                BorderBrush="#E85D75"
+                BorderThickness="1"
+                IsVisible="{Binding HasValidationBanner}">
+            <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto">
+                <TextBlock Grid.Row="0"
+                           Grid.Column="0"
+                           Text="{Binding ValidationBannerTitle}"
+                           FontWeight="SemiBold"
+                           Foreground="#E85D75"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center" />
+                <Button Grid.Row="0"
+                        Grid.Column="1"
+                        Margin="8,0,0,0"
+                        Padding="10,2"
+                        Command="{Binding DismissValidationBannerCommand}"
+                        Content="{markup:I18n {x:Static helper:LangKeys.ButtonClose}}" />
+                <ItemsControl Grid.Row="1"
+                              Grid.ColumnSpan="2"
+                              Margin="0,6,0,0"
+                              ItemsSource="{Binding ValidationFailures}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <TextBlock Margin="0,2,0,0"
+                                       Text="{Binding Display}"
+                                       Foreground="#E85D75"
+                                       TextWrapping="Wrap" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Grid>
+        </Border>
+
+        <dashboard:DashboardCardGrid Grid.Row="2" Margin="-5 -2 -5 -5"
                                      x:Name="TaskQueueDashboardGrid"
                                      GridId="TaskQueueView"
                                      Columns="12"

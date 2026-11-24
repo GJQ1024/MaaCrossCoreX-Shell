@@ -3798,17 +3798,17 @@ public class MaaProcessor
         EnqueueCommand(() => StartInternal(null, onlyStart, checkUpdate));
     }
 
-    public void Start(List<DragItemViewModel> dragItemViewModels, bool onlyStart = false, bool checkUpdate = false, bool ignoreCheckedState = false)
+    public void Start(List<DragItemViewModel> dragItemViewModels, bool onlyStart = false, bool checkUpdate = false, bool ignoreCheckedState = false, bool applyResumeFilter = false)
     {
         if (!TryBeginTaskRun())
         {
             LoggerHelper.Info("任务启动请求已忽略：当前已有任务链正在启动或运行。");
             return;
         }
-        EnqueueCommand(() => StartInternal(dragItemViewModels, onlyStart, checkUpdate, ignoreCheckedState));
+        EnqueueCommand(() => StartInternal(dragItemViewModels, onlyStart, checkUpdate, ignoreCheckedState, applyResumeFilter));
     }
 
-    private Task StartInternal(List<DragItemViewModel>? dragItemViewModels, bool onlyStart, bool checkUpdate, bool ignoreCheckedState = false)
+    private Task StartInternal(List<DragItemViewModel>? dragItemViewModels, bool onlyStart, bool checkUpdate, bool ignoreCheckedState = false, bool applyResumeFilter = false)
     {
         using var logScope = BeginInstanceLogScope("StartTask", "Worker");
         // 保存当前的任务列表，以便在重新加载时保留用户调整的顺序和 check 状态
@@ -3829,6 +3829,10 @@ public class MaaProcessor
             else
             {
                 tasks = FilterExecutableTasks(dragItemViewModels, ignoreCheckedState);
+                // 指定子集启动（例如已按选项校验剔除非法任务）时，可选地复用队列续跑语义：
+                // 跳过近期已成功的任务，避免因为跳过非法任务而把整队重新跑一遍。
+                if (applyResumeFilter)
+                    tasks = FilterResumableTasks(tasks, out retainCompletedStates, out retainedCompletedTasks);
             }
 
             LastRunItems = tasks;

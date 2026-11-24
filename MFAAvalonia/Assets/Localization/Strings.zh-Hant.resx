@@ -2340,6 +2340,6 @@
   </data>
   <data name="TaskDragRejectedTitle" xml:space="preserve"><value>無法調整任務順序</value></data>
   <data name="TaskDragRejectedContent" xml:space="preserve"><value>這個位置放不下，請拖到其他任務之間。</value></data>
- </root>
-
-
+  <data name="ValidationSkippedTasks" xml:space="preserve"><value>{0} 個任務的選項校驗未通過，已跳過這些任務，其餘任務照常啟動。</value></data>
+  <data name="ValidationAllTasksSkipped" xml:space="preserve"><value>所有勾選任務的選項校驗都未通過，本次未啟動任何任務。</value></data>
+</root>

@@ -2275,12 +2275,6 @@
   </data>
   <data name="TaskDragRejectedTitle" xml:space="preserve"><value>작업 순서를 변경할 수 없습니다</value></data>
   <data name="TaskDragRejectedContent" xml:space="preserve"><value>이 위치에는 놓을 수 없습니다. 다른 작업 사이에 놓아 주세요.</value></data>
+  <data name="ValidationSkippedTasks" xml:space="preserve"><value>{0}개 작업이 옵션 검증에 실패하여 건너뛰었습니다. 나머지 작업은 정상적으로 시작됩니다.</value></data>
+  <data name="ValidationAllTasksSkipped" xml:space="preserve"><value>선택한 모든 작업이 옵션 검증에 실패하여 아무 작업도 시작하지 않았습니다.</value></data>
 </root>
-
-
-
-
-
-
-
-

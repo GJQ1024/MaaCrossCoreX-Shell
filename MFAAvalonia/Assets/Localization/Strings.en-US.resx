@@ -2352,12 +2352,6 @@ Update using this archive?</value>
   </data>
   <data name="TaskDragRejectedTitle" xml:space="preserve"><value>Cannot reorder task</value></data>
   <data name="TaskDragRejectedContent" xml:space="preserve"><value>That position is unavailable. Drop the task between other tasks.</value></data>
+  <data name="ValidationSkippedTasks" xml:space="preserve"><value>{0} task(s) failed option validation and were skipped; the remaining tasks will still start.</value></data>
+  <data name="ValidationAllTasksSkipped" xml:space="preserve"><value>Every selected task failed option validation, so nothing was started.</value></data>
 </root>
-
-
-
-
-
-
-
-

@@ -765,6 +765,8 @@ public static class LangKeys
 	public static readonly string ImportInstanceConfigProjectMismatch = "ImportInstanceConfigProjectMismatch";
 	public static readonly string ImportInstanceConfigUnsupportedVersion = "ImportInstanceConfigUnsupportedVersion";
 	public static readonly string ExportLogSplitArchive = "ExportLogSplitArchive";
+	public static readonly string ValidationSkippedTasks = "ValidationSkippedTasks";
+	public static readonly string ValidationAllTasksSkipped = "ValidationAllTasksSkipped";
 }
 
 
