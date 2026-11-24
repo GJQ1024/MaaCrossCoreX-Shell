@@ -73,6 +73,12 @@
                     <avalonia1:FluentIcon Icon="CommentEdit" IconSize="Size16" IconVariant="Regular" />
                 </MenuItem.Icon>
             </MenuItem>
+            <MenuItem x:Name="TaskMenuMoveToGroup"
+                      Header="{markup:I18n {x:Static helper:LangKeys.TaskGroupMoveTo}}">
+                <MenuItem.Icon>
+                    <avalonia1:FluentIcon Icon="Folder" IconSize="Size16" IconVariant="Regular" />
+                </MenuItem.Icon>
+            </MenuItem>
             <Separator />
             <MenuItem x:Name="TaskMenuDelete"
                       Click="Delete"
@@ -1259,6 +1265,19 @@
                                         Cursor="Hand"
                                         PointerPressed="TaskGroupHeader_OnPointerPressed"
                                         PointerReleased="TaskGroupHeader_OnPointerReleased">
+                                    <Border.ContextMenu>
+                                        <ContextMenu Opening="TaskGroupMenu_OnOpening">
+                                            <MenuItem
+                                                Click="RenameTaskGroup"
+                                                Tag="TaskGroupRename"
+                                                Header="{markup:I18n {x:Static helper:LangKeys.TaskGroupRename}}" />
+                                            <Separator />
+                                            <MenuItem
+                                                Click="ClearTaskGroup"
+                                                Tag="TaskGroupUngroup"
+                                                Header="{markup:I18n {x:Static helper:LangKeys.TaskGroupUngroup}}" />
+                                        </ContextMenu>
+                                    </Border.ContextMenu>
                                     <Grid ColumnDefinitions="Auto,*">
                                         <Panel Grid.Column="0"
                                                Width="16" Height="16"

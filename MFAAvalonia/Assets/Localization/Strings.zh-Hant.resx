@@ -2342,4 +2342,11 @@
   <data name="TaskDragRejectedContent" xml:space="preserve"><value>這個位置放不下，請拖到其他任務之間。</value></data>
   <data name="ValidationSkippedTasks" xml:space="preserve"><value>{0} 個任務的選項校驗未通過，已跳過這些任務，其餘任務照常啟動。</value></data>
   <data name="ValidationAllTasksSkipped" xml:space="preserve"><value>所有勾選任務的選項校驗都未通過，本次未啟動任何任務。</value></data>
+  <data name="TaskGroupMoveTo" xml:space="preserve"><value>移動到分組</value></data>
+  <data name="TaskGroupMoveToNew" xml:space="preserve"><value>新增分組…</value></data>
+  <data name="TaskGroupNameInvalid" xml:space="preserve"><value>分組名不能為空，且最多 32 個字元</value></data>
+  <data name="TaskGroupNameLabel" xml:space="preserve"><value>分組名</value></data>
+  <data name="TaskGroupNoGroup" xml:space="preserve"><value>不分組</value></data>
+  <data name="TaskGroupRename" xml:space="preserve"><value>重新命名分組</value></data>
+  <data name="TaskGroupUngroup" xml:space="preserve"><value>取消分組</value></data>
 </root>

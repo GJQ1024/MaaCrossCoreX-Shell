@@ -2316,4 +2316,11 @@
   <data name="TaskDragRejectedContent" xml:space="preserve"><value>この位置には配置できません。他のタスクの間にドロップしてください。</value></data>
   <data name="ValidationSkippedTasks" xml:space="preserve"><value>{0} 件のタスクはオプション検証に失敗したためスキップされました。残りのタスクは通常どおり開始します。</value></data>
   <data name="ValidationAllTasksSkipped" xml:space="preserve"><value>選択したすべてのタスクがオプション検証に失敗したため、何も開始しませんでした。</value></data>
+  <data name="TaskGroupMoveTo" xml:space="preserve"><value>グループへ移動</value></data>
+  <data name="TaskGroupMoveToNew" xml:space="preserve"><value>新しいグループ…</value></data>
+  <data name="TaskGroupNameInvalid" xml:space="preserve"><value>グループ名は空にできません。32 文字以内で入力してください。</value></data>
+  <data name="TaskGroupNameLabel" xml:space="preserve"><value>グループ名</value></data>
+  <data name="TaskGroupNoGroup" xml:space="preserve"><value>グループなし</value></data>
+  <data name="TaskGroupRename" xml:space="preserve"><value>グループ名を変更</value></data>
+  <data name="TaskGroupUngroup" xml:space="preserve"><value>グループ解除</value></data>
 </root>

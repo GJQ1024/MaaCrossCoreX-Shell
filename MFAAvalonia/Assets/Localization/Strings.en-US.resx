@@ -2354,4 +2354,11 @@ Update using this archive?</value>
   <data name="TaskDragRejectedContent" xml:space="preserve"><value>That position is unavailable. Drop the task between other tasks.</value></data>
   <data name="ValidationSkippedTasks" xml:space="preserve"><value>{0} task(s) failed option validation and were skipped; the remaining tasks will still start.</value></data>
   <data name="ValidationAllTasksSkipped" xml:space="preserve"><value>Every selected task failed option validation, so nothing was started.</value></data>
+  <data name="TaskGroupMoveTo" xml:space="preserve"><value>Move to group</value></data>
+  <data name="TaskGroupMoveToNew" xml:space="preserve"><value>New group…</value></data>
+  <data name="TaskGroupNameInvalid" xml:space="preserve"><value>Group name cannot be empty and must be at most 32 characters.</value></data>
+  <data name="TaskGroupNameLabel" xml:space="preserve"><value>Group name</value></data>
+  <data name="TaskGroupNoGroup" xml:space="preserve"><value>No group</value></data>
+  <data name="TaskGroupRename" xml:space="preserve"><value>Rename group</value></data>
+  <data name="TaskGroupUngroup" xml:space="preserve"><value>Ungroup</value></data>
 </root>

@@ -370,6 +370,13 @@ public static class LangKeys
 	public static readonly string TaskDeletedToast = "TaskDeletedToast";
 	public static readonly string TaskDragRejectedContent = "TaskDragRejectedContent";
 	public static readonly string TaskDragRejectedTitle = "TaskDragRejectedTitle";
+	public static readonly string TaskGroupMoveTo = "TaskGroupMoveTo";
+	public static readonly string TaskGroupMoveToNew = "TaskGroupMoveToNew";
+	public static readonly string TaskGroupNameInvalid = "TaskGroupNameInvalid";
+	public static readonly string TaskGroupNameLabel = "TaskGroupNameLabel";
+	public static readonly string TaskGroupNoGroup = "TaskGroupNoGroup";
+	public static readonly string TaskGroupRename = "TaskGroupRename";
+	public static readonly string TaskGroupUngroup = "TaskGroupUngroup";
 	public static readonly string TaskRemarkMenu = "TaskRemarkMenu";
 	public static readonly string TaskRemarkTitle = "TaskRemarkTitle";
 	public static readonly string TaskRename = "TaskRename";

@@ -49,6 +49,7 @@ public partial class TaskQueueView : UserControl
     // 动画持续时间
     private static readonly TimeSpan AnimationDuration = TimeSpan.FromMilliseconds(250);
     private DragItemViewModel? _lastTaskMenuItem;
+    private DragItemViewModel? _lastGroupHeaderItem;
 
     // 组标题的折叠开关放到“释放且没怎么移动”上：按下就开始折叠会让拖拽组顺序变成先折叠一次。
     private Avalonia.Point? _groupHeaderPressPoint;
@@ -562,6 +563,17 @@ public partial class TaskQueueView : UserControl
 
     private void TaskGroupHeader_OnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        // P-164：右键是为了开分组菜单（重命名 / 取消分组）。
+        // 这里不能记折叠点，否则松手时会被当成一次点击而顺手折一下分组。
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            _groupHeaderPressPoint = null;
+            _groupHeaderPressItem = null;
+            if (sender is Control { DataContext: DragItemViewModel menuTarget })
+                _lastGroupHeaderItem = menuTarget;
+            return;
+        }
+
         if (sender is Control { DataContext: DragItemViewModel item })
         {
             _groupHeaderPressItem = item;
@@ -594,16 +606,16 @@ public partial class TaskQueueView : UserControl
         e.Handled = true;
     }
 
-    private static void ApplyTaskMenuEnabledStates(ContextMenu menu, DragItemViewModel? currentItem)
+    private void ApplyTaskMenuEnabledStates(ContextMenu menu, DragItemViewModel? currentItem)
     {
         var isResourceOptionItem = currentItem?.IsResourceOptionItem == true;
         var canRunNow = !isResourceOptionItem && Instances.RootViewModel.Idle;
         var canEdit = !isResourceOptionItem && Instances.RootViewModel.Idle;
 
         // 仅统计 MenuItem（不包含 Separator），顺序固定：
-        // 0 单独运行, 1 运行当前及后续勾选, 2 复制, 3 粘贴, 4 备注, 5 删除
+        // 0 单独运行, 1 运行当前及后续勾选, 2 复制, 3 粘贴, 4 备注, 5 移动到分组, 6 删除
         var items = menu.Items?.OfType<MenuItem>().ToList();
-        if (items is not { Count: >= 6 })
+        if (items is not { Count: >= 7 })
             return;
 
         items[0].IsEnabled = canRunNow;
@@ -612,6 +624,233 @@ public partial class TaskQueueView : UserControl
         items[3].IsEnabled = canEdit;
         items[4].IsEnabled = canEdit;
         items[5].IsEnabled = canEdit;
+        items[6].IsEnabled = canEdit;
+
+        // P-164：「移动到分组」的子项按当前分组实时重建，组的增删改立刻反映出来。
+        RebuildMoveToGroupMenu(items[5], currentItem);
+    }
+
+    #endregion
+
+    #region 任务分组（P-164：重命名 / 新建 / 取消分组）
+
+    /// <summary>
+    /// 「移动到分组」子项携带的落点：<see cref="CreateNew"/> 为真表示先弹输入框建新组。
+    /// </summary>
+    private sealed record GroupMoveTarget(DragItemViewModel Item, string? GroupName, bool CreateNew);
+
+    private void RebuildMoveToGroupMenu(MenuItem moveMenuItem, DragItemViewModel? currentItem)
+    {
+        moveMenuItem.Items.Clear();
+        if (currentItem == null || currentItem.IsResourceOptionItem)
+            return;
+
+        var currentGroup = currentItem.QueueGroupName;
+        var groups = TaskGroupNamingLogic.Collect(
+            (DataContext as TaskQueueViewModel)?.TaskItemViewModels.Select(model => model.QueueGroupName));
+
+        foreach (var group in groups)
+        {
+            // 已经在这一组里，就没有「移到本组」可言。
+            if (TaskGroupNamingLogic.SameGroup(group, currentGroup))
+                continue;
+
+            var subItem = new MenuItem
+            {
+                // 显示名跟组标题一致（interface 定义了 Label 时用 Label），Tag 里仍是真实分组名。
+                Header = TaskQueueViewModel.ResolveTaskGroupDisplayLabel(group),
+                Tag = new GroupMoveTarget(currentItem, group, false),
+            };
+            subItem.Click += MoveTaskToGroupTarget_OnClick;
+            moveMenuItem.Items.Add(subItem);
+        }
+
+        if (moveMenuItem.Items.Count > 0)
+            moveMenuItem.Items.Add(new Separator());
+
+        var newGroupItem = new MenuItem
+        {
+            Header = LangKeys.TaskGroupMoveToNew.ToLocalization(),
+            Tag = new GroupMoveTarget(currentItem, null, true),
+        };
+        newGroupItem.Click += MoveTaskToGroupTarget_OnClick;
+        moveMenuItem.Items.Add(newGroupItem);
+
+        // 取消分组：已经不在任何组里时没有可取消的东西，置灰而不是隐藏，让菜单位置保持稳定。
+        var ungroupItem = new MenuItem
+        {
+            Header = LangKeys.TaskGroupNoGroup.ToLocalization(),
+            Tag = new GroupMoveTarget(currentItem, null, false),
+            IsEnabled = !string.IsNullOrEmpty(currentGroup),
+        };
+        ungroupItem.Click += MoveTaskToGroupTarget_OnClick;
+        moveMenuItem.Items.Add(ungroupItem);
+    }
+
+    private void MoveTaskToGroupTarget_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { Tag: GroupMoveTarget target })
+            return;
+
+        if (DataContext is not TaskQueueViewModel vm || vm.IsRunning)
+            return;
+
+        if (target.CreateNew)
+        {
+            PromptCreateTaskGroup(vm, target.Item);
+            return;
+        }
+
+        ApplyTaskGroup(vm, target.Item, target.GroupName);
+    }
+
+    private void PromptCreateTaskGroup(TaskQueueViewModel vm, DragItemViewModel item)
+    {
+        Instances.DialogManager.CreateDialog()
+            .WithTitle(LangKeys.TaskGroupMoveToNew.ToLocalization())
+            .WithViewModel(dialog => new TaskGroupNameDialogViewModel(dialog, null, null,
+                newName => ApplyTaskGroup(vm, item, newName)))
+            .TryShow();
+    }
+
+    /// <summary>
+    /// 把单个任务挪到目标分组（null = 不分组）：先改分组覆盖，再落盘，最后刷新分组标题。
+    /// </summary>
+    private static void ApplyTaskGroup(TaskQueueViewModel vm, DragItemViewModel item, string? groupName)
+    {
+        if (item.IsResourceOptionItem || !vm.TaskItemViewModels.Contains(item))
+            return;
+
+        if (TaskGroupNamingLogic.SameGroup(item.QueueGroupName, groupName))
+            return;
+
+        item.SetQueueGroupOverride(groupName);
+        PersistTaskGrouping(vm);
+        vm.RefreshTaskGroups();
+    }
+
+    private void TaskGroupMenu_OnOpening(object? sender, CancelEventArgs e)
+    {
+        if (sender is not ContextMenu menu)
+            return;
+
+        var item = ResolveTaskItemFromPlacementTarget(menu.PlacementTarget)
+                   ?? _lastGroupHeaderItem
+                   ?? menu.DataContext as DragItemViewModel;
+
+        // 只有真正的组标题才有「重命名 / 取消分组」。
+        if (item == null || string.IsNullOrEmpty(item.QueueGroupName) || !item.IsGroupHeader)
+        {
+            e.Cancel = true;
+            return;
+        }
+
+        _lastGroupHeaderItem = item;
+        menu.DataContext = item;
+
+        var canEdit = Instances.RootViewModel.Idle;
+        var items = menu.Items?.OfType<MenuItem>().ToList();
+        if (items == null)
+            return;
+
+        foreach (var menuItem in items)
+            menuItem.IsEnabled = canEdit;
+    }
+
+    private void RenameTaskGroup(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not TaskQueueViewModel vm || vm.IsRunning)
+            return;
+
+        if (ResolveGroupHeaderItem(sender) is not { } headerItem)
+            return;
+
+        var oldName = headerItem.QueueGroupName;
+        if (string.IsNullOrEmpty(oldName))
+            return;
+
+        Instances.DialogManager.CreateDialog()
+            .WithTitle(LangKeys.TaskGroupRename.ToLocalization())
+            .WithViewModel(dialog => new TaskGroupNameDialogViewModel(dialog, oldName, oldName,
+                newName => RenameTaskGroupTo(vm, oldName, newName)))
+            .TryShow();
+    }
+
+    /// <summary>
+    /// 整组改名。新名若与已有分组重名，等于把两组并成一组（顺序取目标组首次出现的位置）。
+    /// 组内任务一个都不删、不移动顺序。
+    /// </summary>
+    private void RenameTaskGroupTo(TaskQueueViewModel vm, string oldName, string newName)
+    {
+        if (string.IsNullOrEmpty(newName) || TaskGroupNamingLogic.SameGroup(oldName, newName))
+            return;
+
+        // 先算出每个任务的新组名再统一落值：避免边遍历边改名，导致后面的判断撞上刚写进去的新名字。
+        var names = vm.TaskItemViewModels.Select(model => model.QueueGroupName).ToList();
+        var plan = TaskGroupNamingLogic.PlanRename(names, oldName, newName);
+
+        for (var i = 0; i < plan.Count && i < vm.TaskItemViewModels.Count; i++)
+        {
+            var item = vm.TaskItemViewModels[i];
+            if (item.IsResourceOptionItem)
+                continue;
+            if (TaskGroupNamingLogic.SameGroup(plan[i], item.QueueGroupName))
+                continue;
+
+            item.SetQueueGroupOverride(plan[i]);
+        }
+
+        vm.MigrateTaskGroupExpandedState(oldName, newName);
+        PersistTaskGrouping(vm);
+        vm.RefreshTaskGroups();
+    }
+
+    private void ClearTaskGroup(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not TaskQueueViewModel vm || vm.IsRunning)
+            return;
+
+        if (ResolveGroupHeaderItem(sender) is not { } headerItem)
+            return;
+
+        var groupName = headerItem.QueueGroupName;
+        if (string.IsNullOrEmpty(groupName))
+            return;
+
+        // 取消分组 = 组内任务全部退回「不分组」，任务本身一个都不删。
+        foreach (var item in vm.TaskItemViewModels)
+        {
+            if (item.IsResourceOptionItem)
+                continue;
+            if (!TaskGroupNamingLogic.SameGroup(item.QueueGroupName, groupName))
+                continue;
+
+            item.SetQueueGroupOverride(null);
+        }
+
+        vm.MigrateTaskGroupExpandedState(groupName, null);
+        PersistTaskGrouping(vm);
+        vm.RefreshTaskGroups();
+    }
+
+    private DragItemViewModel? ResolveGroupHeaderItem(object? sender)
+    {
+        if ((sender as MenuItem)?.DataContext is DragItemViewModel fromMenu)
+            return fromMenu;
+
+        return ResolveTaskItemFromPlacementTarget(sender as Control) ?? _lastGroupHeaderItem;
+    }
+
+    /// <summary>
+    /// 分组只存在于每个任务的分组覆盖里，队列集合本身没变，所以不会触发 CollectionChanged 的自动落盘，
+    /// 这里必须自己写一次（走 GetPersistableInterfaceItem，否则覆盖会丢）。
+    /// </summary>
+    private static void PersistTaskGrouping(TaskQueueViewModel vm)
+    {
+        vm.Processor.InstanceConfiguration.SetValue(ConfigurationKeys.TaskItems,
+            vm.TaskItemViewModels.Where(model => !model.IsResourceOptionItem)
+                .Select(model => model.GetPersistableInterfaceItem())
+                .ToList());
     }
 
     #endregion

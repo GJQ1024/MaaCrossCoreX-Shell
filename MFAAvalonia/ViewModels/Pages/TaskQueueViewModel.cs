@@ -754,6 +754,21 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
         RefreshTaskGroups();
     }
 
+    /// <summary>
+    /// P-164：分组改名后把折叠状态搬到新名字上，别让用户刚整理好的分组自己弹开。
+    /// 合并到已存在的分组时不覆盖目标组的既有状态。
+    /// </summary>
+    public void MigrateTaskGroupExpandedState(string? oldName, string? newName)
+    {
+        if (string.IsNullOrEmpty(oldName) || string.IsNullOrEmpty(newName))
+            return;
+
+        if (!_taskGroupExpanded.Remove(oldName, out var expanded))
+            return;
+
+        _taskGroupExpanded.TryAdd(newName, expanded);
+    }
+
     private bool IsTaskGroupExpanded(string groupName)
     {
         if (_taskGroupExpanded.TryGetValue(groupName, out var expanded))
@@ -763,6 +778,12 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
             .FirstOrDefault(group => string.Equals(group.Name, groupName, StringComparison.Ordinal));
         return definition?.DefaultExpand ?? true;
     }
+
+    /// <summary>
+    /// P-164：「移动到分组」菜单要显示和组标题同一套名字，否则 interface 里定义了 Label 的分组
+    /// 会在标题显示「主线」、在菜单里显示原始名，看起来像两个组。
+    /// </summary>
+    public static string ResolveTaskGroupDisplayLabel(string groupName) => ResolveTaskGroupLabel(groupName);
 
     private static string ResolveTaskGroupLabel(string groupName)
     {
