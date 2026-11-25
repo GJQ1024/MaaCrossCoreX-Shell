@@ -24,13 +24,36 @@ internal sealed class QueueFrameRecorder : IDisposable
     // 默认落到程序目录下的 screenshots，不再硬编码开发机路径。
     private static readonly string DefaultRoot = Path.Combine(AppPaths.InstallRoot, "screenshots");
     private const int DefaultIntervalMs = 1000;
+    // 相似帧去重：把画面压成 16x9 灰度指纹，与上一张留存的帧比平均差；
+    // 静止面板（商城/仓库/详情弹窗）只留一张，界面真的变了才继续落新帧。
+    private const int SignatureCols = 16;
+    private const int SignatureRows = 9;
+    private const double DefaultMinDiff = 3.0;
+    private const int DefaultMaxFramesPerSession = 1500;
     private const string StartupTaskName = "启动准备";
     private const int MaxConsecutiveDiskFailures = 5;
+
+    private static int _userEnabled = 1;
+
+    /// <summary>
+    /// 用户开关（设置页「保留界面素材」）。环境变量 MAA_FRAME_RECORDER=0 仍可整体关闭。
+    /// 单次运行开始前读取，运行中改设置不影响本轮。
+    /// </summary>
+    public static bool UserEnabled
+    {
+        get => Volatile.Read(ref _userEnabled) != 0;
+        set => Volatile.Write(ref _userEnabled, value ? 1 : 0);
+    }
 
     private readonly MaaProcessor _processor;
     private readonly string _root;
     private readonly int _intervalMs;
-    private readonly bool _enabled;
+    private readonly bool _envEnabled;
+    private readonly double _minFrameDiff;
+    private readonly int _maxFramesPerSession;
+    private byte[]? _lastSignature;
+    private int _skippedFrames;
+    private bool _capReached;
 
     private readonly object _sync = new();
     private readonly HashSet<string> _touchedIndexFiles = [];
@@ -56,8 +79,16 @@ internal sealed class QueueFrameRecorder : IDisposable
         _root = Environment.GetEnvironmentVariable("MAA_FRAME_RECORDER_ROOT") is { Length: > 0 } root
             ? root
             : DefaultRoot;
-        _enabled = !string.Equals(Environment.GetEnvironmentVariable("MAA_FRAME_RECORDER"), "0",
+        _envEnabled = !string.Equals(Environment.GetEnvironmentVariable("MAA_FRAME_RECORDER"), "0",
             StringComparison.OrdinalIgnoreCase);
+        _minFrameDiff = double.TryParse(Environment.GetEnvironmentVariable("MAA_FRAME_RECORDER_MIN_DIFF"),
+            out var minDiff) && minDiff >= 0
+            ? minDiff
+            : DefaultMinDiff;
+        _maxFramesPerSession = int.TryParse(Environment.GetEnvironmentVariable("MAA_FRAME_RECORDER_MAX_FRAMES"),
+            out var maxFrames) && maxFrames > 0
+            ? maxFrames
+            : DefaultMaxFramesPerSession;
         _intervalMs = int.TryParse(Environment.GetEnvironmentVariable("MAA_FRAME_RECORDER_INTERVAL_MS"),
             out var interval) && interval >= 200
             ? interval
@@ -67,10 +98,13 @@ internal sealed class QueueFrameRecorder : IDisposable
         _sessionId = Environment.ProcessId * 1000;
     }
 
+    /// <summary>环境变量未整体关闭且用户在设置页打开了「保留界面素材」。</summary>
+    private bool IsEnabled => _envEnabled && UserEnabled;
+
     /// <summary>队列开始运行：启动定时落帧。</summary>
     public void Begin()
     {
-        if (!_enabled)
+        if (!IsEnabled)
             return;
 
         lock (_sync)
@@ -82,9 +116,12 @@ internal sealed class QueueFrameRecorder : IDisposable
             _consecutiveCaptureFailures = 0;
             _consecutiveDiskFailures = 0;
             _frameCount = 0;
+            _lastSignature = null;
+            _skippedFrames = 0;
+            _capReached = false;
             Volatile.Write(ref _diskBlocked, 0);
             Volatile.Write(ref _active, 1);
-            LoggerHelper.Info($"[帧记录] 开始：session={_sessionId}，根目录={_root}，间隔={_intervalMs}ms");
+            LoggerHelper.Info($"[帧记录] 开始：session={_sessionId}，根目录={_root}，间隔={_intervalMs}ms，相似阈值={_minFrameDiff:0.#}，单轮上限={_maxFramesPerSession}");
             _timer.Change(0, _intervalMs);
         }
     }
@@ -92,7 +129,7 @@ internal sealed class QueueFrameRecorder : IDisposable
     /// <summary>队列结束（成功/失败/停止）：停止落帧并回填任务结果。</summary>
     public void End(string result)
     {
-        if (!_enabled)
+        if (!_envEnabled)
             return;
 
         lock (_sync)
@@ -114,14 +151,14 @@ internal sealed class QueueFrameRecorder : IDisposable
             var session = _sessionId;
             CloseIndexWriter();
             FinalizeSession(session, result);
-            LoggerHelper.Info($"[帧记录] 结束：session={session}，结果={result}，帧数={_frameCount}");
+            LoggerHelper.Info($"[帧记录] 结束：session={session}，结果={result}，帧数={_frameCount}，跳过重复帧={_skippedFrames}");
         }
     }
 
     /// <summary>任务切换：后续帧落到新任务目录。空名称（例如停止时的清理）忽略。</summary>
     public void SetTask(string? taskName)
     {
-        if (!_enabled || string.IsNullOrWhiteSpace(taskName))
+        if (!IsEnabled || string.IsNullOrWhiteSpace(taskName))
             return;
 
         Volatile.Write(ref _currentTask, SanitizeTaskName(taskName));
@@ -129,7 +166,7 @@ internal sealed class QueueFrameRecorder : IDisposable
 
     private void OnTick(object? state)
     {
-        if (Volatile.Read(ref _active) == 0 || Volatile.Read(ref _diskBlocked) != 0)
+        if (!IsEnabled || Volatile.Read(ref _active) == 0 || Volatile.Read(ref _diskBlocked) != 0)
             return;
 
         if (Interlocked.Exchange(ref _tickBusy, 1) == 1)
@@ -151,6 +188,26 @@ internal sealed class QueueFrameRecorder : IDisposable
                 return;
 
             _consecutiveCaptureFailures = 0;
+
+            if (!TryComputeSignature(buffer, out var signature))
+                return;
+
+            if (_frameCount >= _maxFramesPerSession)
+            {
+                if (!_capReached)
+                {
+                    _capReached = true;
+                    LoggerHelper.Info($"[帧记录] 本轮已落 {_frameCount} 帧，达到单轮上限，后续只统计不落盘。");
+                }
+
+                return;
+            }
+
+            if (IsTooSimilar(signature))
+            {
+                _skippedFrames++;
+                return;
+            }
 
             var task = Volatile.Read(ref _currentTask) ?? StartupTaskName;
             var now = DateTime.Now;
@@ -181,6 +238,7 @@ internal sealed class QueueFrameRecorder : IDisposable
                 _consecutiveDiskFailures = 0;
                 AppendIndexLocked(now, task, framePath, dateFolder);
                 _frameCount++;
+                _lastSignature = signature;
             }
         }
         catch (Exception ex)
@@ -310,6 +368,71 @@ internal sealed class QueueFrameRecorder : IDisposable
                 LoggerHelper.Debug($"[帧记录] 回填索引失败（{path}）：{ex.Message}");
             }
         }
+    }
+
+    /// <summary>
+    /// 计算画面灰度指纹（SignatureCols x SignatureRows 的平均亮度）。
+    /// 只读原始像素，不做编码，开销可控。
+    /// </summary>
+    private bool TryComputeSignature(MaaImageBuffer buffer, out byte[] signature)
+    {
+        signature = [];
+        if (!buffer.TryGetRawData(out var rawData, out var width, out var height, out _))
+            return false;
+        if (rawData == IntPtr.Zero || width <= 0 || height <= 0)
+            return false;
+
+        var channels = buffer.Channels;
+        if (channels is not (3 or 4))
+            return false;
+
+        var cells = new byte[SignatureCols * SignatureRows];
+        var srcStride = width * channels;
+        unsafe
+        {
+            var src = (byte*)rawData;
+            for (var ry = 0; ry < SignatureRows; ry++)
+            {
+                var y0 = ry * height / SignatureRows;
+                var y1 = Math.Max(y0 + 1, (ry + 1) * height / SignatureRows);
+                for (var rx = 0; rx < SignatureCols; rx++)
+                {
+                    var x0 = rx * width / SignatureCols;
+                    var x1 = Math.Max(x0 + 1, (rx + 1) * width / SignatureCols);
+                    long sum = 0;
+                    long count = 0;
+                    for (var y = y0; y < y1; y++)
+                    {
+                        var row = src + y * srcStride;
+                        for (var x = x0; x < x1; x++)
+                        {
+                            var i = x * channels;
+                            sum += (row[i] * 29 + row[i + 1] * 150 + row[i + 2] * 77) >> 8;
+                            count++;
+                        }
+                    }
+
+                    cells[ry * SignatureCols + rx] = count > 0 ? (byte)(sum / count) : (byte)0;
+                }
+            }
+        }
+
+        signature = cells;
+        return true;
+    }
+
+    /// <summary>与上一张留存的帧比平均灰度差，低于阈值视为同一画面。</summary>
+    private bool IsTooSimilar(byte[] signature)
+    {
+        var last = _lastSignature;
+        if (last == null || last.Length != signature.Length)
+            return false;
+
+        long total = 0;
+        for (var i = 0; i < signature.Length; i++)
+            total += Math.Abs(signature[i] - last[i]);
+
+        return total / (double)signature.Length < _minFrameDiff;
     }
 
     private bool TryEncodePng(MaaImageBuffer buffer, string path)

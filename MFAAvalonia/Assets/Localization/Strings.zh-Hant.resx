@@ -399,6 +399,9 @@
     <data name="EnableSaveDraw" xml:space="preserve">
             <value>啟用儲存截圖 (用於除錯)</value>
         </data>
+    <data name="EnableKeepUiAssets" xml:space="preserve">
+        <value>保留介面素材（任務執行時每秒留一幀，相似畫面自動跳過）</value>
+    </data>
     <data name="EnableSaveOnError" xml:space="preserve">
             <value>啟用錯誤時儲存截圖 (用於除錯)</value>
         </data>

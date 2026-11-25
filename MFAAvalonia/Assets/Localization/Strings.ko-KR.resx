@@ -408,6 +408,9 @@
     <data name="EnableSaveDraw" xml:space="preserve">
             <value>스크린샷 저장 사용 (디버그용)</value>
         </data>
+    <data name="EnableKeepUiAssets" xml:space="preserve">
+        <value>UI 소재 보관 (실행 중 1초에 1장 저장, 비슷한 화면은 자동으로 건너뜀)</value>
+    </data>
     <data name="EnableSaveOnError" xml:space="preserve">
             <value>오류 시 스크린샷 저장 사용 (디버그용)</value>
         </data>

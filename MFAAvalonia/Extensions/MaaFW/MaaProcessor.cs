@@ -503,6 +503,8 @@ public class MaaProcessor
     {
         InstanceId = instanceId;
         InstanceConfiguration = new InstanceConfiguration(instanceId);
+        // 帧记录（素材库）跟着设置页的「保留界面素材」开关；运行中不生效，下一轮开始前读取。
+        QueueFrameRecorder.UserEnabled = ConfigurationManager.Maa.GetValue(ConfigurationKeys.KeepUiAssets, true);
         _frameRecorder = new QueueFrameRecorder(this);
         DispatcherHelper.RunOnMainThread(() => Processors.Add(this));
 

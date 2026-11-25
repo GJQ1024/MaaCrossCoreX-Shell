@@ -104,6 +104,8 @@ public static class ConfigurationKeys
     public const string SaveDraw = "save_draw";
     public const string ShowHitDraw = "show_hit_box";
     public const string SaveOnError = "save_on_error";
+    /// <summary>任务运行时把界面帧留作素材库（screenshots/日期/任务/）。</summary>
+    public const string KeepUiAssets = "keep_ui_assets";
     public const string Prescript = "Prescript";
     public const string Postscript = "Post-script";
     public const string ContinueRunningWhenError = "ContinueRunningWhenError";

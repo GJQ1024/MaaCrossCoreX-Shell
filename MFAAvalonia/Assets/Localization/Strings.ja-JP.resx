@@ -1009,6 +1009,9 @@
   <data name="EnableSaveDraw" xml:space="preserve">
             <value>描画保存を有効にする (デバッグ用)</value>
         </data>
+  <data name="EnableKeepUiAssets" xml:space="preserve">
+      <value>UI 素材を保存 (実行中は 1 秒に 1 枚まで保存、類似した画面は自動でスキップ)</value>
+  </data>
   <data name="EnableSaveOnError" xml:space="preserve">
             <value>エラー時のスクリーンショットの保存を有効にする (デバッグ用)</value>
         </data>

@@ -16,6 +16,8 @@ public partial class GameSettingsUserControlModel : ViewModelBase
 
     [ObservableProperty] private bool _enableSaveOnError = ConfigurationManager.Maa.GetValue(ConfigurationKeys.SaveOnError, true);
 
+    [ObservableProperty] private bool _enableKeepUiAssets = ConfigurationManager.Maa.GetValue(ConfigurationKeys.KeepUiAssets, true);
+
     [ObservableProperty] private bool _showHitDraw = ConfigurationManager.Maa.GetValue(ConfigurationKeys.ShowHitDraw, false);
 
     [ObservableProperty] private string _prescript = ConfigurationManager.CurrentInstance.GetValue(ConfigurationKeys.Prescript, string.Empty);
@@ -48,6 +50,13 @@ public partial class GameSettingsUserControlModel : ViewModelBase
         MaaProcessor.Global.SetOption(GlobalOption.SaveOnError, value);
         Instances.RootViewModel.IsDebugMode = EnableSaveDraw || EnableRecording || ShowHitDraw || EnableSaveOnError;
         MaaProcessorManager.Instance.Current.SetTasker();
+    }
+
+    partial void OnEnableKeepUiAssetsChanged(bool value)
+    {
+        ConfigurationManager.Maa.SetValue(ConfigurationKeys.KeepUiAssets, value);
+        // 帧记录器在每轮任务开始时读这个开关，运行中改不会打断本轮。
+        QueueFrameRecorder.UserEnabled = value;
     }
 
     partial void OnShowHitDrawChanged(bool value)

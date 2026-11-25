@@ -146,6 +146,7 @@ public static class LangKeys
 	public static readonly string EmulatorDetectionStarted = "EmulatorDetectionStarted";
 	public static readonly string EmulatorExtras = "EmulatorExtras";
 	public static readonly string EmulatorSelectionMessage = "EmulatorSelectionMessage";
+	public static readonly string EnableKeepUiAssets = "EnableKeepUiAssets";
 	public static readonly string EnableRecording = "EnableRecording";
 	public static readonly string EnableSaveDraw = "EnableSaveDraw";
 	public static readonly string EnableSaveOnError = "EnableSaveOnError";

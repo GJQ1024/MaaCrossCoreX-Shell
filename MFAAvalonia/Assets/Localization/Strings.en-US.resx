@@ -399,6 +399,9 @@
     <data name="EnableSaveDraw" xml:space="preserve">
             <value>Enable save draw (for debugging)</value>
         </data>
+    <data name="EnableKeepUiAssets" xml:space="preserve">
+        <value>Keep UI assets (save up to one frame per second while running; near-duplicate frames are skipped)</value>
+    </data>
     <data name="EnableSaveOnError" xml:space="preserve">
             <value>Enable save screenshot on error (for debugging)</value>
         </data>

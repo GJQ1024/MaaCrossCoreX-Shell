@@ -408,6 +408,9 @@
     <data name="EnableSaveDraw" xml:space="preserve">
             <value>启用保存截图 (用于调试)</value>
         </data>
+    <data name="EnableKeepUiAssets" xml:space="preserve">
+        <value>保留界面素材（任务运行时每秒留一帧，相似画面自动跳过）</value>
+    </data>
     <data name="EnableSaveOnError" xml:space="preserve">
             <value>启用错误时保存截图 (用于调试)</value>
         </data>
