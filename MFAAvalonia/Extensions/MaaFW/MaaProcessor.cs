@@ -1372,6 +1372,8 @@ public class MaaProcessor
     private bool _agentStarted;
     private MFATask.MFATaskStatus Status = MFATask.MFATaskStatus.NOT_STARTED;
     private int _stopCompletionMessageHandled;
+    // P-048：本次任务运行内 pretask 是否失败过（0/1）。跨线程置位/读取走 Interlocked/Volatile。
+    private int _pretaskFailedThisRun;
     private const int ActionFailedLimit = 20;
 
     internal void OnAgentUnavailable(AgentContext context)
@@ -1973,6 +1975,11 @@ public class MaaProcessor
         {
             LoggerHelper.Error("执行 PI pretask 失败", ex);
             AddLog($"pretask failed: {ex.Message}", Brushes.OrangeRed, changeColor: false);
+            // P-048：pretask 失败后本队列一条任务都不会提交给 MaaFW，可上层（onlyStart 的「连接检测」
+            // 等）会把它吞成 SUCCEEDED 并播「任务已全部完成」。这里把失败记成一等状态带到播报。
+            // 只在任务运行上下文里置位：用户单独点「连接」/TestConnecting 不属于任务运行，不污染播报。
+            if (Volatile.Read(ref _isTaskRunActive) != 0)
+                Interlocked.Exchange(ref _pretaskFailedThisRun, 1);
             return (null, true, false);
         }
         MaaResource maaResource = null;
@@ -3996,6 +4003,8 @@ public class MaaProcessor
         using var logScope = BeginInstanceLogScope("ExecuteTaskQueue", "Worker");
         ResetActionFailedCount();
         Interlocked.Exchange(ref _stopCompletionMessageHandled, 0);
+        // P-048：每次运行重新累计 pretask 失败标记，避免上一轮的失败污染这一轮的播报。
+        Interlocked.Exchange(ref _pretaskFailedThisRun, 0);
         Status = MFATask.MFATaskStatus.NOT_STARTED;
         CancellationTokenSource = new CancellationTokenSource();
 
@@ -5166,7 +5175,12 @@ public class MaaProcessor
             return;
         }
 
-        if (status == MFATask.MFATaskStatus.FAILED)
+        // P-048：播报分类交给纯函数（TaskCompletionAnnouncementResolver）判定，
+        // 本次运行 pretask 失败或状态非终态时绝不落「任务已全部完成」。
+        var announcement = TaskCompletionAnnouncementResolver.Resolve(
+            ToRunStatus(status), Volatile.Read(ref _pretaskFailedThisRun) != 0);
+
+        if (announcement == TaskCompletionAnnouncement.Failed)
         {
             ToastHelper.Info(LangKeys.TaskFailed.ToLocalization());
             AddLogByKey(LangKeys.TaskFailed, (IBrush?)null);
@@ -5177,7 +5191,7 @@ public class MaaProcessor
             if (!onlyStart)
                 HandleAfterTaskOperation();
         }
-        else if (status == MFATask.MFATaskStatus.STOPPED)
+        else if (announcement == TaskCompletionAnnouncement.Stopped)
         {
             TaskManager.RunTask(() =>
             {
@@ -5229,6 +5243,20 @@ public class MaaProcessor
         action?.Invoke();
         _startTime = null;
     }
+
+    /// <summary>
+    /// P-048：把 MaaProcessor 的结束状态显式映射成播报纯函数的状态。
+    /// 故意不用强转，新增状态时编译期就会提醒补映射。
+    /// </summary>
+    private static TaskRunStatus ToRunStatus(MFATask.MFATaskStatus status) => status switch
+    {
+        MFATask.MFATaskStatus.NOT_STARTED => TaskRunStatus.NotStarted,
+        MFATask.MFATaskStatus.STOPPING => TaskRunStatus.Stopping,
+        MFATask.MFATaskStatus.STOPPED => TaskRunStatus.Stopped,
+        MFATask.MFATaskStatus.SUCCEEDED => TaskRunStatus.Succeeded,
+        MFATask.MFATaskStatus.FAILED => TaskRunStatus.Failed,
+        _ => throw new ArgumentOutOfRangeException(nameof(status), status, null)
+    };
 
     public void HandleAfterTaskOperation()
     {
