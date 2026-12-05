@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
@@ -62,6 +62,11 @@ sealed class Program
             return 0;
         }
 
+        if (args.Length > 0 && args[0] == "--headless-inplace-update")
+        {
+            return RunHeadlessInPlaceUpdate();
+        }
+
         if (AppRuntime.IsHelpRequested(args))
         {
             Console.Write(AppRuntime.GetHelpText(Environment.ProcessPath));
@@ -96,6 +101,18 @@ sealed class Program
             LoggerHelper.InitializeLogger();
             Directory.SetCurrentDirectory(AppContext.BaseDirectory);
             PendingUpdateDeletionHelper.ProcessPendingDirectories();
+            try
+            {
+                var recovery = MFAAvalonia.Helper.Updater.InPlaceUpdater.RecoverPendingUpdate(AppContext.BaseDirectory);
+                if (recovery.Recovered)
+                {
+                    LoggerHelper.Warning($"启动恢复已完成未竟的原地升级回滚：{recovery.Message}");
+                }
+            }
+            catch (Exception ex)
+            {
+                LoggerHelper.Error($"启动检查未完成原地升级计划失败：{ex.Message}", ex);
+            }
 #if DEBUG
             // Debug must load freshly built managed assemblies from the output root.
             // Falling back to libs can silently run stale Markdown/UI binaries.
@@ -291,6 +308,82 @@ sealed class Program
                 // Ignore errors during error reporting
             }
             Environment.Exit(1);
+        }
+    }
+
+    private static int RunHeadlessInPlaceUpdate()
+    {
+        try
+        {
+            AppPaths.Initialize();
+            var rec = MFAAvalonia.Helper.Updater.InPlaceUpdater.RecoverPendingUpdate(AppPaths.InstallRoot);
+            var manifestUrl = Environment.GetEnvironmentVariable("MCCX_UPDATE_MANIFEST_URL");
+            if (string.IsNullOrWhiteSpace(manifestUrl))
+            {
+                Console.Error.WriteLine("Missing required environment variable: MCCX_UPDATE_MANIFEST_URL");
+                return 2;
+            }
+
+            var customMirror = Environment.GetEnvironmentVariable("MCCX_CUSTOM_MIRROR_PREFIX");
+            var updater = new MFAAvalonia.Helper.Updater.InPlaceUpdater(AppPaths.InstallRoot, manifestUrl);
+            var check = updater.CheckAsync(customMirror).GetAwaiter().GetResult();
+
+            if (check.Status != MFAAvalonia.Helper.Updater.UpdateCheckStatus.UpdateAvailable
+                || check.Manifest == null
+                || check.SelectedAsset == null)
+            {
+                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    status = check.Status.ToString(),
+                    local = check.LocalVersion,
+                    remote = check.RemoteVersion,
+                    message = check.Message,
+                    recovered = rec.Recovered,
+                }));
+                return check.Status == MFAAvalonia.Helper.Updater.UpdateCheckStatus.UpToDate ? 0 : 2;
+            }
+
+            var staged = updater.DownloadAndStageAsync(check.SelectedAsset, customMirror).GetAwaiter().GetResult();
+            if (check.ApplyMode == MFAAvalonia.Helper.Updater.UpdateApplyMode.Hot)
+            {
+                var hot = updater.ExecuteHotApply(staged, check.Manifest, check.SelectedAsset);
+                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    status = "hot_applied",
+                    target = check.RemoteVersion,
+                    updated = hot.UpdatedCount,
+                    deleted = hot.DeletedCount,
+                    whitelistSavedAsNew = hot.WhitelistSavedAsNew,
+                }));
+                return 0;
+            }
+
+            var exePath = Environment.ProcessPath ?? Path.Combine(AppPaths.InstallRoot, "MaaCrossCoreX.exe");
+            var handoff = updater.PrepareRestartHandoff(
+                staged,
+                check.Manifest,
+                check.SelectedAsset,
+                waitPid: Environment.ProcessId,
+                restartExe: exePath,
+                restartArgs: new[] { "--identify" });
+            MFAAvalonia.Helper.Updater.InPlaceUpdater.LaunchExternalApplier(handoff);
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+            {
+                status = "restart_launched",
+                target = check.RemoteVersion,
+                pendingPlan = handoff.PendingPlanPath,
+                pythonExe = handoff.PythonExecutable,
+            }));
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+            {
+                status = "error",
+                error = ex.Message,
+            }));
+            return 1;
         }
     }
 

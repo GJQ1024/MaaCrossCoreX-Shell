@@ -1,4 +1,4 @@
-﻿using Avalonia.Controls.Notifications;
+using Avalonia.Controls.Notifications;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using MFAAvalonia.Configuration;
@@ -96,19 +96,60 @@ public partial class RootViewModel : ViewModelBase
         Idle = isIdle;
     }
 
+    private static string? _runtimeVersionOverride;
+
     public static string Version
     {
-        get
+        get => ResolveUnifiedDisplayVersion();
+        set => _runtimeVersionOverride = string.IsNullOrWhiteSpace(value)
+            ? null
+            : FormatPrefixedVersion(value);
+    }
+
+    public static string FormatPrefixedVersion(string? rawVersion)
+    {
+        var normalized = MFAAvalonia.Helper.Updater.InPlaceUpdatePlanner.NormalizeVersion(rawVersion);
+        return string.IsNullOrWhiteSpace(normalized) ? "v0.0.0" : $"v{normalized}";
+    }
+
+    public static string ResolveUnifiedDisplayVersion()
+    {
+        if (!string.IsNullOrWhiteSpace(_runtimeVersionOverride))
+            return FormatPrefixedVersion(_runtimeVersionOverride);
+
+        try
         {
-            // 取入口程序集（MaaCrossCoreX.exe）的版本，与 MFAAvalonia.Desktop.csproj 的 Version 保持一致
-            var assembly = System.Reflection.Assembly.GetEntryAssembly()
-                           ?? System.Reflection.Assembly.GetExecutingAssembly();
-            var version = assembly.GetName().Version;
-            var major = version?.Major ?? 0;
-            var minor = version?.Minor > 0 ? version.Minor : 0;
-            var patch = version?.Build > 0 ? version.Build : 0;
-            return $"v{major}.{minor}.{patch}";
+            var interfacePath = AppPaths.InterfaceJsonPath;
+            if (!string.IsNullOrWhiteSpace(interfacePath) && System.IO.File.Exists(interfacePath))
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(interfacePath, System.Text.Encoding.UTF8));
+                if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                    doc.RootElement.TryGetProperty("version", out var vProp) &&
+                    vProp.ValueKind == System.Text.Json.JsonValueKind.String)
+                {
+                    var fromInterface = MFAAvalonia.Helper.Updater.InPlaceUpdatePlanner.NormalizeVersion(vProp.GetString());
+                    if (!string.IsNullOrWhiteSpace(fromInterface))
+                        return $"v{fromInterface}";
+                }
+            }
         }
+        catch
+        {
+            // interface.json 读取失败时回退入口程序集版本
+        }
+
+        return GetEntryAssemblyVersionString();
+    }
+
+    private static string GetEntryAssemblyVersionString()
+    {
+        var assembly = System.Reflection.Assembly.GetEntryAssembly()
+                       ?? System.Reflection.Assembly.GetExecutingAssembly();
+        var version = assembly.GetName().Version;
+        var major = version?.Major ?? 0;
+        var minor = version?.Minor > 0 ? version.Minor : 0;
+        var patch = version?.Build > 0 ? version.Build : 0;
+        return $"v{major}.{minor}.{patch}";
     }
 
     [ObservableProperty] private Action? _tempResourceUpdateAction;
@@ -251,8 +292,10 @@ public partial class RootViewModel : ViewModelBase
 
     public void ShowResourceVersion(string version)
     {
-        version = version.StartsWith("v") ? version : "v" + version;
-        ResourceVersion = version;
+        var formatted = FormatPrefixedVersion(version);
+        Version = formatted;
+        ResourceVersion = formatted;
+        OnPropertyChanged(nameof(Version));
     }
 
     public void ShowCustomTitle(string title)

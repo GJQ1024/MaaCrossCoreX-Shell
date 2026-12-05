@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Markup.Xaml;
@@ -18,8 +18,16 @@ public partial class VersionUpdateSettingsUserControl : UserControl
     {
         InitializeComponent();
         DataContext = Instances.VersionUpdateSettingsUserControlModel;
+        Instances.VersionUpdateSettingsUserControlModel.RefreshUnifiedVersionDisplay();
         Instances.VersionUpdateSettingsUserControlModel.RefreshDebugActionsVisibility();
         ApplyDebugVisibility();
+        Instances.VersionUpdateSettingsUserControlModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(Instances.VersionUpdateSettingsUserControlModel.ShowLocalPackageUpdate))
+            {
+                DispatcherHelper.PostOnMainThread(ApplyDebugVisibility);
+            }
+        };
     }
 
     private void ApplyDebugVisibility()

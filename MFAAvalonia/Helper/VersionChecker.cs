@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Notifications;
 using Avalonia.Layout;
@@ -8,6 +8,7 @@ using MFAAvalonia.Configuration;
 using MFAAvalonia.Extensions;
 using MFAAvalonia.Extensions.MaaFW;
 using MFAAvalonia.Helper.Converters;
+using MFAAvalonia.Helper.Updater;
 using MFAAvalonia.Helper.ValueType;
 using MFAAvalonia.Utilities;
 using MFAAvalonia.ViewModels.UsersControls.Settings;
@@ -70,10 +71,13 @@ public static class VersionChecker
         Stable = 2
     }
 
+    private const string ManifestUrlOverrideEnv = "MCCX_UPDATE_MANIFEST_URL";
     private static readonly ConcurrentQueue<ValueType.MFATask> Queue = new();
     private static readonly SemaphoreSlim CheckExecutionLock = new(1, 1);
+    private static readonly SemaphoreSlim UnifiedUpdateLock = new(1, 1);
     private static readonly object StartupCheckLock = new();
     private static Task? _startupCheckTask;
+    private static UpdateCheckOutcome? _lastUnifiedOutcome;
     private static int _restartPending;
     private static ISukiToast? _activeResourceUpdateToast;
 
@@ -366,45 +370,53 @@ public static class VersionChecker
         }
     }
 
+    public static void ConsumePendingUpdateReceipts()
+    {
+        try
+        {
+            var completed = InPlaceUpdater.TryReadCompletedReceiptFromDirectory(AppPaths.TempDirectory, consume: true);
+            if (completed != null)
+            {
+                var msg = completed.WhitelistSavedAsNew
+                    ? $"已升级至 v{completed.TargetVersion}（自定义购买白名单已保留，新版模板另存为 purchase_whitelist.json.new）"
+                    : $"已成功升级至 v{completed.TargetVersion}";
+                LoggerHelper.Info($"检测到原地升级完成回执：{msg}");
+                ToastHelper.Success("更新完成", msg, 6);
+            }
+
+            var failed = InPlaceUpdater.TryReadFailedReceiptFromDirectory(AppPaths.TempDirectory, consume: true);
+            if (failed != null)
+            {
+                var errMsg = string.IsNullOrWhiteSpace(failed.Error)
+                    ? "升级过程中发生异常，已自动恢复旧版文件。"
+                    : failed.Error;
+                LoggerHelper.Error($"检测到原地升级失败回执：stage={failed.Stage}, error={errMsg}");
+                ToastHelper.Error("更新失败，已自动回滚", errMsg, 8);
+            }
+        }
+        catch (Exception ex)
+        {
+            LoggerHelper.Warning($"读取原地升级回执失败：{ex.Message}");
+        }
+    }
+
     public static async Task CheckAsync(bool isStartup = false)
     {
         await CheckExecutionLock.WaitAsync();
         try
         {
-            var config = new
+            if (isStartup)
             {
-                AutoUpdateResource = ConfigurationManager.Current.GetValue(ConfigurationKeys.EnableAutoUpdateResource, false),
-                CheckVersion = ConfigurationManager.Current.GetValue(ConfigurationKeys.EnableCheckVersion, true),
-            };
-            var resourceVersion = GetResourceVersion();
-
-            if ((!config.AutoUpdateResource && !config.CheckVersion)
-                || resourceVersion.Contains("debug", StringComparison.OrdinalIgnoreCase))
-            {
-                LoggerHelper.Info("已按更新设置或调试资源版本跳过启动更新检测。");
-                return;
+                ConsumePendingUpdateReceipts();
+                if (!ConfigurationManager.Current.GetValue(ConfigurationKeys.EnableCheckVersion, true)
+                    || GetResourceVersion().Contains("debug", StringComparison.OrdinalIgnoreCase))
+                {
+                    LoggerHelper.Info("已按更新设置或调试资源版本跳过启动更新检测。");
+                    return;
+                }
             }
 
-            AddCDKCheckTask();
-
-            if (config.AutoUpdateResource)
-            {
-                AddResourceUpdateTask();
-            }
-            else if (config.CheckVersion)
-            {
-                AddResourceCheckTask(notifyWhenUpToDate: !isStartup, notifyOnError: !isStartup);
-            }
-
-            // 本体只做「检查 + 提示 + 跳转发布页」：不下载、不解压、不覆盖安装目录、不重启。
-            // AddMFAUpdateTask（自动下载替换）保持停用。
-            if (config.CheckVersion)
-            {
-                AddMFACheckTask(isStartup);
-            }
-
-            await TaskManager.RunTaskAsync(async () => await ExecuteTasksAsync(),
-                () => ToastNotification.Show("自动更新时发生错误！"), isStartup ? "启动更新检测" : "更新检测");
+            await CheckUnifiedUpdateAsync(isStartup: isStartup, manualTrigger: !isStartup).ConfigureAwait(false);
         }
         finally
         {
@@ -413,15 +425,295 @@ public static class VersionChecker
     }
 
     public static void CheckCDKAsync() => TaskManager.RunTaskAsync(() => CheckForCDK(Instances.VersionUpdateSettingsUserControlModel.DownloadSourceIndex == 0), name: "查询CDK剩余时间");
-    public static void CheckMFAVersionAsync() => TaskManager.RunTaskAsync(async () => await CheckForMFAUpdatesAsync(true), name: "检测MFA版本");
-    public static void CheckResourceVersionAsync() => TaskManager.RunTaskAsync(async () => await CheckForResourceUpdatesAsync(Instances.VersionUpdateSettingsUserControlModel.DownloadSourceIndex == 0), name: "检测资源版本");
+    public static void CheckMFAVersionAsync() => TaskManager.RunTaskAsync(() => CheckUnifiedUpdateAsync(isStartup: false, manualTrigger: true), name: "检查更新");
+    public static void CheckResourceVersionAsync() => TaskManager.RunTaskAsync(() => CheckUnifiedUpdateAsync(isStartup: false, manualTrigger: true), name: "检查更新");
     public static void UpdateResourceAsync(string currentVersion = "")
-        => UpdateResourcePackAsync(currentVersion.Equals("v0.0.0", StringComparison.OrdinalIgnoreCase));
+        => TaskManager.RunTaskAsync(() => ExecuteUnifiedUpdateAsync(force: currentVersion.Equals("v0.0.0", StringComparison.OrdinalIgnoreCase)), name: "一键原地升级");
     public static void UpdateResourceFromLocalPackageAsync(string packagePath, string currentVersion = "") =>
         TaskManager.RunTaskAsync(
             () => Task.Run(() => UpdateResourceFromLocalPackageCoreAsync(packagePath, currentVersion)),
             name: "本地更新包更新");
-    public static void UpdateMFAAsync() => TaskManager.RunTaskAsync(() => UpdateMFA(Instances.VersionUpdateSettingsUserControlModel.DownloadSourceIndex == 0), name: "更新软件");
+    public static void UpdateMFAAsync() => TaskManager.RunTaskAsync(() => ExecuteUnifiedUpdateAsync(), name: "一键原地升级");
+
+    private static HttpClient CreateUnifiedUpdateHttpClient()
+    {
+        var httpClient = CreateHttpClientWithProxy(TimeSpan.FromMinutes(20));
+        var token = Instances.VersionUpdateSettingsUserControlModel.GitHubToken;
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            httpClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.Trim());
+        }
+        return httpClient;
+    }
+
+    public static async Task CheckUnifiedUpdateAsync(bool isStartup = false, bool manualTrigger = false)
+    {
+        var shouldSilentHotApply = false;
+        await UnifiedUpdateLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            DispatcherHelper.PostOnMainThread(() =>
+            {
+                var vm = Instances.VersionUpdateSettingsUserControlModel;
+                vm.IsUpdating = true;
+                if (manualTrigger)
+                    vm.UpdateStatusText = "正在检查更新…";
+            });
+
+            using var httpClient = CreateUnifiedUpdateHttpClient();
+            var manifestOverride = Environment.GetEnvironmentVariable(ManifestUrlOverrideEnv);
+            var customMirror = Instances.VersionUpdateSettingsUserControlModel.CustomMirrorPrefix;
+            var updater = new InPlaceUpdater(AppPaths.InstallRoot, manifestOverride, httpClient, fallbackLocalVersion: RootViewModel.Version);
+
+            var outcome = await updater.CheckAsync(customMirror, force: false, manifestUrlOverride: manifestOverride).ConfigureAwait(false);
+
+            switch (outcome.Status)
+            {
+                case UpdateCheckStatus.UpToDate:
+                    _lastUnifiedOutcome = null;
+                    DispatcherHelper.PostOnMainThread(() =>
+                    {
+                        var vm = Instances.VersionUpdateSettingsUserControlModel;
+                        vm.HasAvailableUpdate = false;
+                        vm.LatestVersionText = string.Empty;
+                        vm.UpdateStatusText = $"当前已是最新版本（v{outcome.LocalVersion}）";
+                        vm.RefreshUnifiedVersionDisplay();
+                    });
+                    if (manualTrigger)
+                    {
+                        ToastHelper.Info("当前已是最新版本", $"v{outcome.LocalVersion}");
+                    }
+                    break;
+
+                case UpdateCheckStatus.UpdateAvailable:
+                    _lastUnifiedOutcome = outcome;
+                    var summaryText = !string.IsNullOrWhiteSpace(outcome.Manifest?.NotesSummary)
+                        ? outcome.Manifest!.NotesSummary!
+                        : $"可升级至 v{outcome.RemoteVersion}（{(outcome.ApplyMode == UpdateApplyMode.Hot ? "免重启热更新" : "自动重启升级")}）";
+
+                    DispatcherHelper.PostOnMainThread(() =>
+                    {
+                        var vm = Instances.VersionUpdateSettingsUserControlModel;
+                        vm.HasAvailableUpdate = true;
+                        vm.LatestVersionText = $"发现新版本 v{outcome.RemoteVersion}";
+                        vm.UpdateStatusText = summaryText;
+                    });
+
+                    if (isStartup
+                        && outcome.ApplyMode == UpdateApplyMode.Hot
+                        && ConfigurationManager.Current.GetValue(ConfigurationKeys.EnableSilentHotUpdate, false)
+                        && !Instances.RootViewModel.IsRunning)
+                    {
+                        shouldSilentHotApply = true;
+                    }
+                    else if (isStartup)
+                    {
+                        var lastNotified = ConfigurationManager.Current.GetValue(ConfigurationKeys.LastNotifiedUnifiedVersion, string.Empty);
+                        if (!string.Equals(lastNotified, outcome.RemoteVersion, StringComparison.OrdinalIgnoreCase))
+                        {
+                            ConfigurationManager.Current.SetValue(ConfigurationKeys.LastNotifiedUnifiedVersion, outcome.RemoteVersion);
+                            ToastHelper.Info($"发现新版本 v{outcome.RemoteVersion}", "前往「设置 → 软件更新」点击「一键升级」即可原地更新。", 6);
+                        }
+                    }
+                    else if (manualTrigger)
+                    {
+                        ToastHelper.Info(
+                            $"发现新版本 v{outcome.RemoteVersion}",
+                            outcome.ApplyMode == UpdateApplyMode.Hot
+                                ? "支持免重启热更新，点击「一键升级」即可应用。"
+                                : "点击「一键升级」将自动更新并重启。");
+                    }
+                    break;
+
+                case UpdateCheckStatus.Unavailable:
+                case UpdateCheckStatus.Error:
+                default:
+                    LoggerHelper.Warning($"统一原地更新检查未就绪（{outcome.Status}）：{outcome.Message}");
+                    if (string.IsNullOrWhiteSpace(manifestOverride) && isStartup)
+                    {
+                        await CheckForResourceUpdatesAsync(true, notifyWhenUpToDate: false, notifyOnError: false).ConfigureAwait(false);
+                    }
+                    else if (manualTrigger)
+                    {
+                        DispatcherHelper.PostOnMainThread(() =>
+                        {
+                            Instances.VersionUpdateSettingsUserControlModel.UpdateStatusText = $"检查更新失败：{outcome.Message}";
+                        });
+                        ToastHelper.Warn("检查更新失败", outcome.Message);
+                    }
+                    break;
+            }
+        }
+        catch (Exception ex)
+        {
+            LoggerHelper.Error($"统一原地更新检查异常：{ex.Message}", ex);
+            if (manualTrigger)
+            {
+                DispatcherHelper.PostOnMainThread(() =>
+                {
+                    Instances.VersionUpdateSettingsUserControlModel.UpdateStatusText = $"检查更新失败：{ex.Message}";
+                });
+                ToastHelper.Warn("检查更新失败", ex.Message);
+            }
+        }
+        finally
+        {
+            DispatcherHelper.PostOnMainThread(() =>
+            {
+                Instances.VersionUpdateSettingsUserControlModel.IsUpdating = false;
+                Instances.RootViewModel.SetUpdating(false);
+            });
+            UnifiedUpdateLock.Release();
+        }
+
+        if (shouldSilentHotApply)
+        {
+            await ExecuteUnifiedUpdateAsync(force: false, silent: true).ConfigureAwait(false);
+        }
+    }
+
+    public static async Task ExecuteUnifiedUpdateAsync(bool force = false, bool silent = false)
+    {
+        await UnifiedUpdateLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            DispatcherHelper.PostOnMainThread(() =>
+            {
+                var vm = Instances.VersionUpdateSettingsUserControlModel;
+                vm.IsUpdating = true;
+                vm.UpdateStatusText = "正在准备更新…";
+            });
+
+            using var httpClient = CreateUnifiedUpdateHttpClient();
+            var manifestOverride = Environment.GetEnvironmentVariable(ManifestUrlOverrideEnv);
+            var customMirror = Instances.VersionUpdateSettingsUserControlModel.CustomMirrorPrefix;
+            var updater = new InPlaceUpdater(AppPaths.InstallRoot, manifestOverride, httpClient, fallbackLocalVersion: RootViewModel.Version);
+
+            var outcome = _lastUnifiedOutcome;
+            if (outcome == null
+                || outcome.Status != UpdateCheckStatus.UpdateAvailable
+                || outcome.Manifest == null
+                || outcome.SelectedAsset == null
+                || force)
+            {
+                outcome = await updater.CheckAsync(customMirror, force: force, manifestUrlOverride: manifestOverride).ConfigureAwait(false);
+                if (outcome.Status == UpdateCheckStatus.UpdateAvailable)
+                {
+                    _lastUnifiedOutcome = outcome;
+                }
+            }
+
+            if (outcome.Status != UpdateCheckStatus.UpdateAvailable || outcome.Manifest == null || outcome.SelectedAsset == null)
+            {
+                _lastUnifiedOutcome = null;
+                var statusText = outcome.Status == UpdateCheckStatus.UpToDate
+                    ? $"当前已是最新版本（v{outcome.LocalVersion}）"
+                    : $"无法执行更新：{outcome.Message}";
+
+                DispatcherHelper.PostOnMainThread(() =>
+                {
+                    var vm = Instances.VersionUpdateSettingsUserControlModel;
+                    vm.HasAvailableUpdate = false;
+                    vm.LatestVersionText = string.Empty;
+                    vm.UpdateStatusText = statusText;
+                    vm.RefreshUnifiedVersionDisplay();
+                });
+
+                if (!silent)
+                {
+                    if (outcome.Status == UpdateCheckStatus.UpToDate)
+                        ToastHelper.Info("当前已是最新版本", $"v{outcome.LocalVersion}");
+                    else
+                        ToastHelper.Warn("更新失败", outcome.Message);
+                }
+                return;
+            }
+
+            var manifest = outcome.Manifest;
+            var asset = outcome.SelectedAsset;
+
+            Instances.RootViewModel.SetUpdating(true);
+            var progressReporter = new Progress<UpdateProgress>(p =>
+                DispatcherHelper.PostOnMainThread(() =>
+                    Instances.VersionUpdateSettingsUserControlModel.UpdateStatusText = p.Status));
+
+            var staged = await updater.DownloadAndStageAsync(asset, customMirror, progress: progressReporter).ConfigureAwait(false);
+
+            DispatcherHelper.PostOnMainThread(() =>
+                Instances.VersionUpdateSettingsUserControlModel.UpdateStatusText = "正在停止运行中的任务并应用更新…");
+            await StopTaskersAndAgentsForUpdateAsync().ConfigureAwait(false);
+
+            if (outcome.ApplyMode == UpdateApplyMode.Hot)
+            {
+                var hotResult = updater.ExecuteHotApply(staged, manifest, asset);
+                InPlaceUpdater.TryReadCompletedReceiptFromDirectory(AppPaths.TempDirectory, consume: true);
+                _lastUnifiedOutcome = null;
+
+                var normVer = InPlaceUpdatePlanner.NormalizeVersion(manifest.Version);
+                var doneText = hotResult.WhitelistSavedAsNew
+                    ? $"已热更新至 v{normVer}（白名单已保留，新版存为 .new）"
+                    : $"已在线升级至 v{normVer}（免重启生效）";
+
+                await DispatcherHelper.RunOnMainThreadAsync(() =>
+                {
+                    MaaProcessor.ReadInterface();
+                    foreach (var proc in MaaProcessor.Processors)
+                    {
+                        proc.InitializeData();
+                    }
+                    Instances.RootViewModel.ShowResourceVersion(normVer);
+                    var vm = Instances.VersionUpdateSettingsUserControlModel;
+                    vm.ResourceVersion = normVer;
+                    vm.RefreshUnifiedVersionDisplay();
+                    vm.HasAvailableUpdate = false;
+                    vm.LatestVersionText = string.Empty;
+                    vm.UpdateStatusText = doneText;
+                });
+
+                ToastHelper.Success("更新完成", doneText, 6);
+            }
+            else
+            {
+                var exePath = Environment.ProcessPath;
+                if (string.IsNullOrWhiteSpace(exePath) || !File.Exists(exePath))
+                {
+                    exePath = Path.Combine(AppPaths.InstallRoot, "MaaCrossCoreX.exe");
+                }
+
+                var handoff = updater.PrepareRestartHandoff(staged, manifest, asset, waitPid: Environment.ProcessId, restartExe: exePath);
+                InPlaceUpdater.LaunchExternalApplier(handoff);
+                _lastUnifiedOutcome = null;
+                Interlocked.Exchange(ref _restartPending, 1);
+
+                DispatcherHelper.PostOnMainThread(() =>
+                {
+                    Instances.VersionUpdateSettingsUserControlModel.UpdateStatusText = $"正在重启并升级至 v{outcome.RemoteVersion}…";
+                    Instances.ShutdownApplication(forceStop: true);
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            LoggerHelper.Error($"执行一键原地升级失败：{ex.Message}", ex);
+            DispatcherHelper.PostOnMainThread(() =>
+            {
+                Instances.VersionUpdateSettingsUserControlModel.UpdateStatusText = $"更新失败：{ex.Message}";
+            });
+            if (!silent)
+            {
+                ToastHelper.Error("更新失败", ex.Message, 8);
+            }
+        }
+        finally
+        {
+            DispatcherHelper.PostOnMainThread(() =>
+            {
+                Instances.VersionUpdateSettingsUserControlModel.IsUpdating = false;
+                Instances.RootViewModel.SetUpdating(false);
+            });
+            UnifiedUpdateLock.Release();
+        }
+    }
 
     public static void UpdateMaaFwAsync() => TaskManager.RunTaskAsync(() => UpdateMaaFw(), name: "更新MaaFw");
 
@@ -703,6 +995,8 @@ public static class VersionChecker
     /// <summary>
     /// 打开壳本体的 GitHub 发布页。只跳转，不下载、不解压、不替换安装目录、不重启。
     /// </summary>
+    public static void OpenGitHubReleasesPage() => OpenReleasePage(string.Empty);
+
     public static void OpenReleasePage(string version)
     {
         var url = string.IsNullOrWhiteSpace(version)
@@ -2246,6 +2540,9 @@ public static class VersionChecker
 
     public async static Task UpdateMFA(bool isGithub, bool noDialog = false)
     {
+        await ExecuteUnifiedUpdateAsync().ConfigureAwait(false);
+        return;
+#pragma warning disable CS0162
         Instances.RootViewModel.SetUpdating(true);
         ProgressBar? progress = null;
         TextBlock? textBlock = null;

@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 
 namespace MFAAvalonia.Configuration;
 
@@ -200,6 +200,9 @@ public static class ConfigurationKeys
     public const string CurrentTasks = "CurrentTasks";
     public const string ResourceUpdateChannelInitialized = "ResourceUpdateChannelInitialized";
     public const string LastNotifiedMFAVersion = "LastNotifiedMFAVersion";
+    public const string CustomMirrorPrefix = "CustomMirrorPrefix";
+    public const string LastNotifiedUnifiedVersion = "LastNotifiedUnifiedVersion";
+    public const string EnableSilentHotUpdate = "EnableSilentHotUpdate";
 
     #endregion
 

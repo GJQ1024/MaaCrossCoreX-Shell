@@ -1,4 +1,4 @@
-﻿using Avalonia.Media;
+using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Avalonia.Platform.Storage;
@@ -40,6 +40,7 @@ public partial class VersionUpdateSettingsUserControlModel : ViewModelBase
         }
         LanguageHelper.LanguageChanged += (_, _) => UpdateCdkExpireDisplay();
         ConfigurationManager.ConfigurationSwitched += OnConfigurationSwitched;
+        RefreshUnifiedVersionDisplay();
         RefreshDebugActionsVisibility();
         StopCountdownTimer();
         base.Initialize();
@@ -47,6 +48,9 @@ public partial class VersionUpdateSettingsUserControlModel : ViewModelBase
 
     private void OnConfigurationSwitched(string _)
     {
+        EnableSilentHotUpdate = ConfigurationManager.Current.GetValue(ConfigurationKeys.EnableSilentHotUpdate, false);
+        CustomMirrorPrefix = ConfigurationManager.Current.GetValue(ConfigurationKeys.CustomMirrorPrefix, string.Empty);
+        RefreshUnifiedVersionDisplay();
         RefreshDebugActionsVisibility();
     }
 
@@ -69,6 +73,13 @@ public partial class VersionUpdateSettingsUserControlModel : ViewModelBase
     [ObservableProperty] private string _resourceVersion = string.Empty;
     [ObservableProperty] private string _resourceVersionDisplay = string.Empty;
     [ObservableProperty] private bool _showResourceVersion;
+    [ObservableProperty] private string _unifiedVersionDisplay = MFAAvalonia.Helper.Updater.InPlaceUpdatePlanner.NormalizeVersion(RootViewModel.Version);
+    [ObservableProperty] private string _updateStatusText = "点击「检查更新」获取最新版本";
+    [ObservableProperty] private string _latestVersionText = string.Empty;
+    [ObservableProperty] private bool _hasAvailableUpdate;
+    [ObservableProperty] private bool _isUpdating;
+    [ObservableProperty] private bool _enableSilentHotUpdate = ConfigurationManager.Current.GetValue(ConfigurationKeys.EnableSilentHotUpdate, false);
+    [ObservableProperty] private string _customMirrorPrefix = ConfigurationManager.Current.GetValue(ConfigurationKeys.CustomMirrorPrefix, string.Empty);
     [ObservableProperty] private long _cdkExpiredTime = 0;
     [ObservableProperty] private bool _cdkTextVisible = false;
     [ObservableProperty] private string _cdkExpireText = string.Empty;
@@ -186,6 +197,7 @@ public partial class VersionUpdateSettingsUserControlModel : ViewModelBase
     {
         ShowResourceVersion = !string.IsNullOrWhiteSpace(value);
         RefreshResourceVersionDisplay();
+        RefreshUnifiedVersionDisplay();
     }
 
     /// <summary>
@@ -197,6 +209,16 @@ public partial class VersionUpdateSettingsUserControlModel : ViewModelBase
         ResourceVersionDisplay = string.IsNullOrWhiteSpace(ResourceVersion)
             ? string.Empty
             : ResourcePackUpdater.FormatDisplayVersion(ResourceVersion);
+    }
+
+    public void RefreshUnifiedVersionDisplay()
+    {
+        var raw = !string.IsNullOrWhiteSpace(ResourceVersion)
+            ? ResourceVersion
+            : RootViewModel.Version;
+        var normalized = MFAAvalonia.Helper.Updater.InPlaceUpdatePlanner.NormalizeVersion(raw);
+        UnifiedVersionDisplay = string.IsNullOrWhiteSpace(normalized) ? "0.0.0" : normalized;
+        MfaVersion = RootViewModel.FormatPrefixedVersion(UnifiedVersionDisplay);
     }
 
     public ObservableCollection<LocalizationViewModel> DownloadSourceList =>
@@ -272,6 +294,15 @@ public partial class VersionUpdateSettingsUserControlModel : ViewModelBase
     {
         ConfigurationManager.Current.SetValue(ConfigurationKeys.EnableAutoUpdateMFA, value);
     }
+
+    partial void OnEnableSilentHotUpdateChanged(bool value)
+    {
+        ConfigurationManager.Current.SetValue(ConfigurationKeys.EnableSilentHotUpdate, value);
+    }
+
+    partial void OnCustomMirrorPrefixChanged(string value) =>
+        HandlePropertyChanged(ConfigurationKeys.CustomMirrorPrefix, (value ?? string.Empty).Trim());
+
     [ObservableProperty] private string _proxyAddress = ConfigurationManager.Current.GetValue(ConfigurationKeys.ProxyAddress, string.Empty);
     [ObservableProperty] private UpdateProxyType _proxyType = ConfigurationManager.Current.GetValue(ConfigurationKeys.ProxyType, UpdateProxyType.Http, UpdateProxyType.Http, new UniversalEnumConverter<UpdateProxyType>());
     public ObservableCollection<LocalizationViewModel> ProxyTypeList =>
@@ -338,10 +369,36 @@ public partial class VersionUpdateSettingsUserControlModel : ViewModelBase
     }
 
     [RelayCommand]
+    private void CheckUnifiedUpdate()
+    {
+        VersionChecker.Check();
+    }
+
+    [RelayCommand]
+    private void ApplyUnifiedUpdate()
+    {
+        VersionChecker.UpdateMFAAsync();
+    }
+
+    [RelayCommand]
+    private void CheckOrApplyUpdate()
+    {
+        if (HasAvailableUpdate)
+            VersionChecker.UpdateMFAAsync();
+        else
+            VersionChecker.Check();
+    }
+
+    [RelayCommand]
+    private void OpenGitHubRelease()
+    {
+        VersionChecker.OpenGitHubReleasesPage();
+    }
+
+    [RelayCommand]
     private void UpdateMFA()
     {
-        // 只跳转 GitHub 发布页，不在壳内下载/解压/覆盖安装目录。
-        VersionChecker.OpenReleasePage(string.Empty);
+        VersionChecker.UpdateMFAAsync();
     }
     [RelayCommand]
     private void CheckMFAUpdate()

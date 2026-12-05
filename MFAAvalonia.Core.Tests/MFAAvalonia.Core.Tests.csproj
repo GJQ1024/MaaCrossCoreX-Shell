@@ -31,5 +31,9 @@
     <Compile Include="../MFAAvalonia/Helper/TaskGroupNamingLogic.cs" Link="TaskGroupNamingLogic.cs" />
     <Compile Include="../MFAAvalonia/Helper/TaskQueueLayoutLogic.cs" Link="TaskQueueLayoutLogic.cs" />
     <Compile Include="../MFAAvalonia/Helper/ShopPageStatsStore.cs" Link="ShopPageStatsStore.cs" />
+    <Compile Include="../MFAAvalonia/Helper/Updater/InPlaceUpdateModels.cs" Link="Updater/InPlaceUpdateModels.cs" />
+    <Compile Include="../MFAAvalonia/Helper/Updater/InPlaceUpdatePlanner.cs" Link="Updater/InPlaceUpdatePlanner.cs" />
+    <Compile Include="../MFAAvalonia/Helper/Updater/InPlaceUpdateMirrorClient.cs" Link="Updater/InPlaceUpdateMirrorClient.cs" />
+    <Compile Include="../MFAAvalonia/Helper/Updater/InPlaceUpdater.cs" Link="Updater/InPlaceUpdater.cs" />
   </ItemGroup>
 </Project>
