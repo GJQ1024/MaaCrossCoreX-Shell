@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
@@ -50,6 +50,7 @@ public partial class TaskQueueView : UserControl
     private static readonly TimeSpan AnimationDuration = TimeSpan.FromMilliseconds(250);
     private DragItemViewModel? _lastTaskMenuItem;
     private DragItemViewModel? _lastGroupHeaderItem;
+    private DragItemViewModel? _activeOptionTask;
 
     // 组标题的折叠开关放到“释放且没怎么移动”上：按下就开始折叠会让拖拽组顺序变成先折叠一次。
     private Avalonia.Point? _groupHeaderPressPoint;
@@ -870,6 +871,8 @@ public partial class TaskQueueView : UserControl
         ShowCache.Clear();
         CommonOptionSettings?.Children.Clear();
         AdvancedOptionSettings?.Children.Clear();
+        _activeOptionTask = null;
+        HideTeamPresetOverview();
         Introduction.Markdown = "";
         SetHiddenMode();
     }
@@ -938,6 +941,11 @@ public partial class TaskQueueView : UserControl
 
         if (!value)
         {
+            if (ReferenceEquals(_activeOptionTask, dragItem))
+            {
+                _activeOptionTask = null;
+                HideTeamPresetOverview();
+            }
             HideCurrentPanel(cacheKey);
             return;
         }
@@ -1008,6 +1016,9 @@ public partial class TaskQueueView : UserControl
         }
         if (!init)
         {
+            _activeOptionTask = dragItem;
+            UpdateTeamPresetOverview(dragItem);
+
             var newIntroduction = IntroductionsCache.GetOrAdd(cacheKey, key =>
             {
                 // 资源设置项的描述
@@ -1175,8 +1186,175 @@ public partial class TaskQueueView : UserControl
             panel.IsVisible = false;
         }
 
+        HideTeamPresetOverview();
         Introduction.Markdown = "";
         SetHiddenMode();
+    }
+
+    private void RefreshTeamPresetButton_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (_activeOptionTask != null && ShouldShowTeamPresetOverview(_activeOptionTask))
+        {
+            RenderTeamPresetOverview();
+        }
+    }
+
+    private void HideTeamPresetOverview()
+    {
+        if (TeamPresetOverviewCard != null)
+        {
+            TeamPresetOverviewCard.IsVisible = false;
+        }
+    }
+
+    private void UpdateTeamPresetOverview(DragItemViewModel? dragItem)
+    {
+        if (TeamPresetOverviewCard == null)
+        {
+            return;
+        }
+
+        if (dragItem == null || !ShouldShowTeamPresetOverview(dragItem))
+        {
+            TeamPresetOverviewCard.IsVisible = false;
+            return;
+        }
+
+        RenderTeamPresetOverview();
+        TeamPresetOverviewCard.IsVisible = true;
+    }
+
+    private void RenderTeamPresetOverview()
+    {
+        if (TeamPresetSlotsPanel == null)
+        {
+            return;
+        }
+
+        var snapshot = TeamPresetStore.Load();
+        if (TeamPresetSourceHint != null)
+        {
+            TeamPresetSourceHint.Text = snapshot.FilePath != null
+                ? $"只读：{System.IO.Path.GetFileName(snapshot.FilePath)}"
+                : "只读：尚未生成预设记录文件";
+        }
+
+        TeamPresetSlotsPanel.Children.Clear();
+        var lowTextBrush = this.FindResource("SukiLowText") as IBrush ?? Brushes.Gray;
+        var borderBrush = this.FindResource("SukiControlBorderBrush") as IBrush ?? Brushes.Gray;
+
+        foreach (var slot in snapshot.Slots)
+        {
+            var rowBorder = new Border
+            {
+                Padding = new Thickness(10, 8),
+                CornerRadius = new CornerRadius(6),
+                BorderBrush = borderBrush,
+                BorderThickness = new Thickness(1),
+            };
+
+            var rowStack = new StackPanel { Spacing = 4 };
+            var headerGrid = new Grid
+            {
+                ColumnDefinitions =
+                {
+                    new ColumnDefinition(GridLength.Star),
+                    new ColumnDefinition(GridLength.Auto),
+                }
+            };
+
+            var titleBlock = new TextBlock
+            {
+                Text = slot.SlotTitle,
+                FontSize = 12,
+                FontWeight = FontWeight.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+            var statusText = slot.IsSaved
+                ? (string.IsNullOrEmpty(slot.UpdatedAtText)
+                    ? $"已保存 · {slot.MemberCount}人"
+                    : $"已保存 · {slot.MemberCount}人 · {slot.UpdatedAtText}")
+                : "未保存";
+            var statusBlock = new TextBlock
+            {
+                Text = statusText,
+                FontSize = 11,
+                Foreground = lowTextBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(statusBlock, 1);
+
+            headerGrid.Children.Add(titleBlock);
+            headerGrid.Children.Add(statusBlock);
+
+            var membersBlock = new TextBlock
+            {
+                Text = slot.MembersText,
+                FontSize = 12,
+                TextWrapping = TextWrapping.Wrap,
+            };
+            if (slot.IsSaved)
+            {
+                if (this.FindResource("SukiText") is IBrush textBrush)
+                {
+                    membersBlock.Foreground = textBrush;
+                }
+            }
+            else
+            {
+                membersBlock.Foreground = lowTextBrush;
+            }
+
+            rowStack.Children.Add(headerGrid);
+            rowStack.Children.Add(membersBlock);
+            rowBorder.Child = rowStack;
+            TeamPresetSlotsPanel.Children.Add(rowBorder);
+        }
+    }
+
+    private static bool ShouldShowTeamPresetOverview(DragItemViewModel dragItem)
+    {
+        if (dragItem.IsResourceOptionItem)
+        {
+            return false;
+        }
+
+        var taskName = dragItem.InterfaceItem?.Name ?? dragItem.Name ?? string.Empty;
+        var entryName = dragItem.InterfaceItem?.Entry ?? string.Empty;
+        if (ContainsTeamPresetKeyword(taskName) || ContainsTeamPresetKeyword(entryName))
+        {
+            return true;
+        }
+
+        var options = dragItem.InterfaceItem?.Option;
+        if (options == null)
+        {
+            return false;
+        }
+
+        foreach (var opt in options)
+        {
+            if (ContainsTeamPresetKeyword(opt.Name))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ContainsTeamPresetKeyword(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        return text.Contains("编队预设", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("能力测验", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("编队来源", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("保存槽位", StringComparison.OrdinalIgnoreCase);
     }
 
 
@@ -2760,6 +2938,15 @@ public partial class TaskQueueView : UserControl
 
     private void OnTaskQueueViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(TaskQueueViewModel.IsRunning) && sender is TaskQueueViewModel { IsRunning: false })
+        {
+            if (_activeOptionTask != null && ShouldShowTeamPresetOverview(_activeOptionTask))
+            {
+                Dispatcher.UIThread.Post(RenderTeamPresetOverview, DispatcherPriority.Background);
+            }
+            return;
+        }
+
         if (e.PropertyName == nameof(TaskQueueViewModel.EnableLiveView))
         {
             ApplyLiveViewCardState();

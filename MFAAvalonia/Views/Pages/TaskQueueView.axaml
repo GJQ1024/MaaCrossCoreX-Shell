@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="UTF-8"?>
+<?xml version="1.0" encoding="UTF-8"?>
 
 <UserControl d:DesignHeight="450"
              d:DesignWidth="800"
@@ -1093,14 +1093,47 @@
                               VerticalScrollBarVisibility="Auto"
                               OpacityMask="{Binding (extensions:ScrollViewerExtensions.EdgeFadeMask), ElementName=SettingsContent}"
                               extensions:ScrollViewerExtensions.EnableEdgeFade="True">
-                    <Grid>
-                        <StackPanel IsVisible="{calcBinding:Binding 'IsCommon'}"
-                                    x:Name="CommonOptionSettings"
-                                    Orientation="Vertical" />
-                        <StackPanel IsVisible="{calcBinding:Binding '!IsCommon'}"
-                                    x:Name="AdvancedOptionSettings"
-                                    Orientation="Vertical" />
-                    </Grid>
+                    <StackPanel Orientation="Vertical" Spacing="8">
+                        <Grid>
+                            <StackPanel IsVisible="{calcBinding:Binding 'IsCommon'}"
+                                        x:Name="CommonOptionSettings"
+                                        Orientation="Vertical" />
+                            <StackPanel IsVisible="{calcBinding:Binding '!IsCommon'}"
+                                        x:Name="AdvancedOptionSettings"
+                                        Orientation="Vertical" />
+                        </Grid>
+                        <Border x:Name="TeamPresetOverviewCard"
+                                IsVisible="False"
+                                Margin="10,2,10,8"
+                                Padding="12,10"
+                                CornerRadius="8"
+                                Background="{DynamicResource SukiCardBackground}"
+                                BorderBrush="{DynamicResource SukiControlBorderBrush}"
+                                BorderThickness="1">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="编队预设概览"
+                                                   FontSize="13"
+                                                   FontWeight="SemiBold" />
+                                        <TextBlock x:Name="TeamPresetSourceHint"
+                                                   Text="只读读取本地 config/team_presets.json"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource SukiLowText}" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1"
+                                            x:Name="RefreshTeamPresetButton"
+                                            Classes="BasicTight"
+                                            Padding="10,4"
+                                            Content="刷新"
+                                            Click="RefreshTeamPresetButton_OnClick" />
+                                </Grid>
+                                <StackPanel x:Name="TeamPresetSlotsPanel"
+                                            Orientation="Vertical"
+                                            Spacing="6" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
                 </ScrollViewer>
             </dashboard:DashboardCard>
 
