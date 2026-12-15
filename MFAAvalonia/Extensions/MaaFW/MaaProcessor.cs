@@ -1042,7 +1042,11 @@ public class MaaProcessor
     /// 当前设备解析后的 adb 绝对路径；解析不到时返回空串，调用方应跳过并记录，不要回退成裸 "adb"。
     /// </summary>
     public string ResolveCurrentAdbPath() =>
-        AdbPathResolver.TryResolve(Config.AdbDevice?.AdbPath, Config.AdbDevice?.Name, CurrentSoftwarePath,
+        ResolveAdbPath(Config.AdbDevice?.AdbPath, Config.AdbDevice?.Name);
+
+    /// <summary>按指定配置值/设备名称及当前模拟器路径解析 adb.exe 绝对路径；解析不到返回空串。</summary>
+    public string ResolveAdbPath(string? configuredAdbPath, string? deviceName = null) =>
+        AdbPathResolver.TryResolve(configuredAdbPath, deviceName, CurrentSoftwarePath,
             out var adbPath, out _)
             ? adbPath
             : string.Empty;

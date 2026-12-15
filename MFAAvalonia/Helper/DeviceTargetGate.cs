@@ -147,12 +147,26 @@ public static class DeviceTargetGate
             : DeviceGateResult.Fail(DeviceGateStatus.Ambiguous, scanned);
     }
 
+    /// <summary>规范化 adb 路径以消除 / 与 \ 及首尾引号/空白差异。</summary>
+    public static string NormalizeAdbPath(string? adbPath)
+    {
+        if (string.IsNullOrWhiteSpace(adbPath))
+            return string.Empty;
+
+        var normalized = adbPath.Trim().Trim('"').Replace('/', '\\');
+        return normalized.Length > 3 ? normalized.TrimEnd('\\') : normalized;
+    }
+
+    /// <summary>两个 adb 路径是否指向同一路径（忽略大小写与斜杠方向）。</summary>
+    public static bool AreSameAdbPath(string? left, string? right) =>
+        string.Equals(NormalizeAdbPath(left), NormalizeAdbPath(right), StringComparison.OrdinalIgnoreCase);
+
     /// <summary>两条记录是否指向同一台设备（adb 路径 + 序列号都相同）。</summary>
     public static bool IsExactMatch(DeviceGateTarget device, DeviceGateTarget target) =>
         device.HasSerial
         && target.HasSerial
         && string.Equals(device.AdbSerial, target.AdbSerial, StringComparison.Ordinal)
-        && string.Equals(device.AdbPath ?? string.Empty, target.AdbPath ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        && AreSameAdbPath(device.AdbPath, target.AdbPath);
 
     /// <summary>
     /// 指纹匹配：Name / Index / Address / Port 至少可比 3 项、且至少命中 3 项。

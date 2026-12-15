@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 
 namespace MFAAvalonia.Extensions.MaaFW;
 
@@ -37,7 +38,11 @@ internal static class AdbPathResolver
     /// <param name="adbPath">解析成功时的绝对路径。</param>
     /// <param name="source">命中来源，用于日志。</param>
     public static bool TryResolve(string? configured, string? deviceName, string? softwarePath,
-        out string adbPath, out string source)
+        out string adbPath, out string source) =>
+        TryResolve(configured, deviceName, softwarePath, out adbPath, out source, includeSystemDefaults: true);
+
+    internal static bool TryResolve(string? configured, string? deviceName, string? softwarePath,
+        out string adbPath, out string source, bool includeSystemDefaults)
     {
         adbPath = string.Empty;
         source = string.Empty;
@@ -57,8 +62,8 @@ internal static class AdbPathResolver
                 return true;
         }
 
-        // 3. MuMu 各安装布局
-        foreach (var root in EnumerateMumuRoots(softwarePath))
+        // 3. MuMu 各安装布局（软件路径 + 可选系统默认目录与注册表安装目录）
+        foreach (var root in EnumerateMumuRoots(softwarePath, includeSystemDefaults))
         {
             foreach (var layout in MumuRelativeLayouts)
             {
@@ -150,7 +155,7 @@ internal static class AdbPathResolver
         return -1;
     }
 
-    private static IEnumerable<string> EnumerateMumuRoots(string? softwarePath)
+    private static IEnumerable<string> EnumerateMumuRoots(string? softwarePath, bool includeSystemDefaults)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -172,10 +177,144 @@ internal static class AdbPathResolver
             }
         }
 
+        if (!includeSystemDefaults)
+            yield break;
+
+        foreach (var root in EnumerateWindowsRegistryMumuRoots())
+        {
+            if (Directory.Exists(root) && seen.Add(root))
+                yield return root;
+        }
+
         foreach (var root in MumuDefaultInstallRoots)
         {
             if (Directory.Exists(root) && seen.Add(root))
                 yield return root;
+        }
+    }
+
+    private static readonly string[] MumuUninstallSubKeys =
+    [
+        @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\MuMuPlayer",
+        @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\MuMuPlayer-12.0",
+        @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\MuMuPlayer",
+        @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\MuMuPlayer-12.0",
+    ];
+
+    private static readonly string[] MumuRegistryValueNames =
+    [
+        "InstallLocation",
+        "UninstallString",
+        "DisplayIcon",
+    ];
+
+    private static IEnumerable<string> EnumerateWindowsRegistryMumuRoots()
+    {
+        if (!OperatingSystem.IsWindows())
+            yield break;
+
+        nint[] hives = [unchecked((nint)0x80000002), unchecked((nint)0x80000001)]; // HKLM, HKCU
+        foreach (var hive in hives)
+        {
+            foreach (var subKey in MumuUninstallSubKeys)
+            {
+                foreach (var valueName in MumuRegistryValueNames)
+                {
+                    var rawValue = TryReadRegistryString(hive, subKey, valueName);
+                    var root = TryExtractMumuRootFromRegistryValue(rawValue);
+                    if (!string.IsNullOrWhiteSpace(root))
+                        yield return root;
+                }
+            }
+        }
+    }
+
+    internal static string? TryExtractMumuRootFromRegistryValue(string? rawValue)
+    {
+        if (string.IsNullOrWhiteSpace(rawValue))
+            return null;
+
+        var text = rawValue.Trim();
+        if (text.StartsWith('"'))
+        {
+            var closingQuote = text.IndexOf('"', 1);
+            text = closingQuote > 1 ? text[1..closingQuote] : text.Trim('"');
+        }
+        else
+        {
+            // DisplayIcon 可能带 ",0" 后缀，UninstallString 可能带参数
+            var commaIndex = text.IndexOf(',');
+            if (commaIndex > 0)
+                text = text[..commaIndex];
+        }
+
+        text = text.Trim().Trim('"');
+        if (text.Length == 0)
+            return null;
+
+        var ext = Path.GetExtension(text);
+        if (ext.Equals(".exe", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".ico", StringComparison.OrdinalIgnoreCase))
+        {
+            var dir = Path.GetDirectoryName(text);
+            if (string.IsNullOrWhiteSpace(dir))
+                return null;
+
+            var leaf = Path.GetFileName(dir);
+            if (leaf.Equals("nx_main", StringComparison.OrdinalIgnoreCase)
+                || leaf.Equals("shell", StringComparison.OrdinalIgnoreCase))
+            {
+                return Path.GetDirectoryName(dir);
+            }
+
+            return dir;
+        }
+
+        return text;
+    }
+
+    private const uint KeyQueryValue = 0x0001;
+    private const uint RegSz = 1;
+    private const uint RegExpandSz = 2;
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int RegOpenKeyExW(nint hKey, string lpSubKey, uint ulOptions, uint samDesired, out nint phkResult);
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)]
+    private static extern int RegQueryValueExW(nint hKey, string lpValueName, nint lpReserved, out uint lpType, byte[]? lpData, ref uint lpcbData);
+
+    [DllImport("advapi32.dll")]
+    private static extern int RegCloseKey(nint hKey);
+
+    private static string? TryReadRegistryString(nint hive, string subKey, string valueName)
+    {
+        if (RegOpenKeyExW(hive, subKey, 0, KeyQueryValue, out var hKey) != 0 || hKey == 0)
+            return null;
+
+        try
+        {
+            uint type = 0;
+            uint size = 0;
+            if (RegQueryValueExW(hKey, valueName, 0, out type, null, ref size) != 0 || size == 0)
+                return null;
+
+            if (type != RegSz && type != RegExpandSz)
+                return null;
+
+            var buffer = new byte[size];
+            if (RegQueryValueExW(hKey, valueName, 0, out type, buffer, ref size) != 0)
+                return null;
+
+            var raw = System.Text.Encoding.Unicode.GetString(buffer, 0, (int)size).TrimEnd('\0');
+            return type == RegExpandSz ? Environment.ExpandEnvironmentVariables(raw) : raw;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            RegCloseKey(hKey);
         }
     }
 

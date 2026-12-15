@@ -97,7 +97,7 @@ public class AdbPathResolverTests : IDisposable
         try
         {
             Environment.SetEnvironmentVariable("PATH", Path.GetDirectoryName(adb));
-            var ok = AdbPathResolver.TryResolve("adb", null, null, out var resolved, out var source);
+            var ok = AdbPathResolver.TryResolve("adb", null, null, out var resolved, out var source, includeSystemDefaults: false);
 
             Assert.True(ok);
             Assert.Equal(Path.GetFullPath(adb), resolved);
@@ -112,16 +112,11 @@ public class AdbPathResolverTests : IDisposable
     [Fact]
     public void ReturnsFalseWhenNothingCanBeFound()
     {
-        var programFilesRoot = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Netease", "MuMu Player 12");
-        if (Directory.Exists(programFilesRoot))
-            Assert.Skip("本机安装了 MuMu 12，默认布局一定会命中，无法验证“找不到”分支");
-
         var originalPath = Environment.GetEnvironmentVariable("PATH");
         try
         {
             Environment.SetEnvironmentVariable("PATH", string.Empty);
-            var ok = AdbPathResolver.TryResolve("adb", "127.0.0.1:16384", null, out var resolved, out var source);
+            var ok = AdbPathResolver.TryResolve("adb", "127.0.0.1:16384", null, out var resolved, out var source, includeSystemDefaults: false);
 
             Assert.False(ok);
             Assert.Equal(string.Empty, resolved);
@@ -131,6 +126,14 @@ public class AdbPathResolverTests : IDisposable
         {
             Environment.SetEnvironmentVariable("PATH", originalPath);
         }
+    }
+
+    [Fact]
+    public void ExtractsMuMuRootFromRegistryValues()
+    {
+        Assert.Equal(@"D:\Program Files\Netease\MuMu", AdbPathResolver.TryExtractMumuRootFromRegistryValue(@"D:\Program Files\Netease\MuMu\nx_main\MuMuNxMain.ico"));
+        Assert.Equal(@"D:\Program Files\Netease\MuMu", AdbPathResolver.TryExtractMumuRootFromRegistryValue(@"""D:\Program Files\Netease\MuMu\uninstall.exe"" /S"));
+        Assert.Equal(@"D:\Program Files\Netease\MuMu", AdbPathResolver.TryExtractMumuRootFromRegistryValue(@"D:\Program Files\Netease\MuMu\shell\MuMuPlayer.exe,0"));
     }
 
     [Fact]

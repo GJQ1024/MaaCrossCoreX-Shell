@@ -1061,7 +1061,7 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
             return;
         if (CurrentDevice is AdbDeviceInfo current
             && string.Equals(current.AdbSerial, device.AdbSerial, StringComparison.Ordinal)
-            && string.Equals(current.AdbPath, device.AdbPath, StringComparison.OrdinalIgnoreCase))
+            && DeviceTargetGate.AreSameAdbPath(current.AdbPath, device.AdbPath))
             return;
 
         LoggerHelper.Info($"设备门禁：确认目标在线，切换到本次扫描到的设备 {DescribeAdbDeviceInfo(device)}");
@@ -1071,7 +1071,7 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
     private static AdbDeviceInfo? FindScannedAdbDevice(IEnumerable<AdbDeviceInfo> devices, DeviceGateTarget target) =>
         devices.FirstOrDefault(device =>
             string.Equals(device.AdbSerial, target.AdbSerial, StringComparison.Ordinal)
-            && string.Equals(device.AdbPath, target.AdbPath, StringComparison.OrdinalIgnoreCase));
+            && DeviceTargetGate.AreSameAdbPath(device.AdbPath, target.AdbPath));
 
     private DeviceGateTarget ToGateTarget(AdbDeviceInfo device) =>
         DeviceTargetGate.Create(
@@ -1909,14 +1909,14 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
             return;
 
         var matchedDevice = Devices.OfType<AdbDeviceInfo>().FirstOrDefault(device =>
-            string.Equals(device.AdbPath, Processor.Config.AdbDevice.AdbPath, StringComparison.OrdinalIgnoreCase)
+            DeviceTargetGate.AreSameAdbPath(device.AdbPath, Processor.Config.AdbDevice.AdbPath)
             && string.Equals(device.AdbSerial, Processor.Config.AdbDevice.AdbSerial, StringComparison.OrdinalIgnoreCase));
 
         if (matchedDevice == null)
         {
-            var currentDevices = MaaProcessor.Toolkit.AdbDevice.Find();
+            var currentDevices = FindAdbDevicesWithFallback();
             matchedDevice = currentDevices.FirstOrDefault(device =>
-                string.Equals(device.AdbPath, Processor.Config.AdbDevice.AdbPath, StringComparison.OrdinalIgnoreCase)
+                DeviceTargetGate.AreSameAdbPath(device.AdbPath, Processor.Config.AdbDevice.AdbPath)
                 && string.Equals(device.AdbSerial, Processor.Config.AdbDevice.AdbSerial, StringComparison.OrdinalIgnoreCase));
 
             if (matchedDevice != null)
@@ -2651,9 +2651,12 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
     private (ObservableCollection<object> devices, int index) DetectAdbDevices(bool strictLaunchTarget = false)
     {
         var savedSerial = Processor.Config.AdbDevice.AdbSerial;
+        if (string.IsNullOrWhiteSpace(savedSerial))
+            savedSerial = GetPreferredAdbTargetSelection().Device?.AdbSerial ?? string.Empty;
+
         if (IsNetworkAdbSerial(savedSerial))
         {
-            var adbPath = Processor.ResolveCurrentAdbPath();
+            var adbPath = ResolveAdbPathForDiscovery();
             if (adbPath.Length > 0)
             {
                 LoggerHelper.Info($"刷新 ADB 设备前尝试重新连接已保存目标：{savedSerial}");
@@ -2665,11 +2668,52 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
             }
         }
 
-        var devices = MaaProcessor.Toolkit.AdbDevice.Find().ToList();
+        var devices = FindAdbDevicesWithFallback();
         // P-132：发布真实扫描结果，设备门禁只认它（记住的目标/离线快照一律不算已确认）。
         PublishAdbScan(devices);
         var index = CalculateAdbDeviceIndex(devices, strictLaunchTarget);
         return (new(devices), index);
+    }
+
+    private string ResolveAdbPathForDiscovery()
+    {
+        var adbPath = Processor.ResolveCurrentAdbPath();
+        if (AdbPathResolver.IsUsable(adbPath))
+            return adbPath;
+
+        var saved = GetPreferredAdbTargetSelection().Device;
+        if (saved != null)
+        {
+            adbPath = Processor.ResolveAdbPath(saved.AdbPath, saved.Name);
+            if (AdbPathResolver.IsUsable(adbPath))
+                return adbPath;
+        }
+
+        return string.Empty;
+    }
+
+    private List<AdbDeviceInfo> FindAdbDevicesWithFallback()
+    {
+        var devices = MaaProcessor.Toolkit.AdbDevice.Find().ToList();
+        if (devices.Count == 0)
+        {
+            var adbPath = ResolveAdbPathForDiscovery();
+            if (AdbPathResolver.IsUsable(adbPath))
+            {
+                LoggerHelper.Info($"常规 ADB 设备枚举为空，回退到指定 adb.exe 探测：{adbPath}");
+                try
+                {
+                    devices = MaaProcessor.Toolkit.AdbDevice.Find(adbPath).ToList();
+                    LoggerHelper.Info($"指定 adb.exe 探测完成：返回 {devices.Count} 台设备");
+                }
+                catch (Exception ex)
+                {
+                    LoggerHelper.Warning($"指定 adb.exe 探测失败：{ex.Message}");
+                }
+            }
+        }
+
+        return devices;
     }
 
     private static bool IsNetworkAdbSerial(string? serial)
@@ -2760,7 +2804,7 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
     }
 
     private static bool IsSameAdbAddress(AdbDeviceInfo device, AdbDeviceInfo target) =>
-        string.Equals(device.AdbPath, target.AdbPath, StringComparison.OrdinalIgnoreCase)
+        DeviceTargetGate.AreSameAdbPath(device.AdbPath, target.AdbPath)
         && string.Equals(device.AdbSerial, target.AdbSerial, StringComparison.OrdinalIgnoreCase);
 
     private int FindPreferredAdbDeviceIndexByLaunchConfig(IList<AdbDeviceInfo> devices)

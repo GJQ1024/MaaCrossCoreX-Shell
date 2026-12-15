@@ -191,4 +191,27 @@ public class DeviceTargetGateTests
         Assert.Null(result.Device);
         Assert.Equal(2, result.Candidates.Count);
     }
+
+    [Fact]
+    public void Resolve_ExactMatchIgnoresAdbPathSlashDirection()
+    {
+        var saved = DeviceTargetGate.Create(
+            "JCZX-MuMuPlayer v5+",
+            "D:/Program Files/Netease/MuMu/nx_main/adb.exe",
+            "127.0.0.1:16416",
+            emulatorIndex: 1);
+        var scanned = new List<DeviceGateTarget>
+        {
+            DeviceTargetGate.Create(
+                "127.0.0.1:16416-D:/Program Files/Netease/MuMu/nx_main/adb.exe",
+                @"D:\Program Files\Netease\MuMu\nx_main\adb.exe",
+                "127.0.0.1:16416",
+                emulatorIndex: -1),
+        };
+
+        var result = DeviceTargetGate.Resolve(saved, scanned, useFingerprint: true);
+
+        Assert.Equal(DeviceGateStatus.Online, result.Status);
+        Assert.Equal(scanned[0], result.Device);
+    }
 }
