@@ -3015,6 +3015,7 @@ public class MaaProcessor
             foreach (var arg in preTask.Args ?? []) info.ArgumentList.Add(arg);
             if (preTask.Option is { Count: > 0 })
                 info.ArgumentList.Add(BuildPreTaskOptionJson(preTask.Option, controllerName, resourceName));
+            PretaskEnvironment.Apply(info, InstanceConfiguration.GetConfigFilePath());
 
             LoggerHelper.Info($"执行 pretask：{preTask.Name ?? preTask.Exec}");
             executed = true;
