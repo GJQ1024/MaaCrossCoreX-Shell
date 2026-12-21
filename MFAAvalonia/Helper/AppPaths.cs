@@ -60,12 +60,14 @@ public static class AppPaths
             return;
 
         DataRoot = _dataRootOverride ?? InstallRoot;
-        _configDirectory = _dataRootOverride != null ? Path.Combine(DataRoot, "config") : ResolveConfigDirectory();
-        _logsDirectory = _dataRootOverride != null ? Path.Combine(DataRoot, "logs") : ResolveLogsDirectory();
-        _tempDirectory = _dataRootOverride != null ? Path.Combine(DataRoot, "temp") : ResolveTempDirectory();
+        _configDirectory = Path.Combine(DataRoot, "config");
+        _logsDirectory = Path.Combine(DataRoot, "logs");
+        _tempDirectory = Path.Combine(DataRoot, "temp");
 
-        Directory.CreateDirectory(ConfigDirectory);
-        Directory.CreateDirectory(InstancesDirectory);
+        // 配置目录是启动硬依赖：default.json 写不进去时若继续启动，壳只会在日志里记
+        // 「配置保存失败」，任务侧随后只报「读不到壳当前连接的设备」，用户无从判断是权限问题。
+        WritableDirectoryProbe.EnsureWritable(ConfigDirectory, "配置");
+        WritableDirectoryProbe.EnsureWritable(InstancesDirectory, "实例配置");
         Directory.CreateDirectory(ResourceDirectory);
         Directory.CreateDirectory(AgentDirectory);
         Directory.CreateDirectory(LogsDirectory);
@@ -75,49 +77,6 @@ public static class AppPaths
         LogInitializationStatus();
 
         _initialized = true;
-    }
-
-    private static string ResolveConfigDirectory()
-    {
-        var installConfig = Path.Combine(InstallRoot, "config");
-        if (CanUseDirectory(installConfig))
-            return installConfig;
-
-        return installConfig;
-    }
-
-    private static string ResolveLogsDirectory()
-    {
-        var installLogs = Path.Combine(InstallRoot, "logs");
-        if (CanUseDirectory(installLogs))
-            return installLogs;
-
-        return installLogs;
-    }
-
-    private static string ResolveTempDirectory()
-    {
-        var installTemp = Path.Combine(InstallRoot, "temp");
-        if (CanUseDirectory(installTemp))
-            return installTemp;
-
-        return installTemp;
-    }
-
-    private static bool CanUseDirectory(string path)
-    {
-        try
-        {
-            Directory.CreateDirectory(path);
-            var probePath = Path.Combine(path, ".write_probe");
-            File.WriteAllText(probePath, DateTime.UtcNow.ToString("O"));
-            File.Delete(probePath);
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
     }
 
     private static void LogInitializationStatus()

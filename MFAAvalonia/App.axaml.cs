@@ -693,14 +693,24 @@ public partial class App : Application
 
         try
         {
-            // 尝试获取本地化标题和消息格式
-            var title = LanguageHelper.GetLocalizedString("StartupErrorTitle");
-            if (string.IsNullOrEmpty(title) || title == "StartupErrorTitle")
-                title = "启动失败";
+            // 尝试获取本地化标题和消息格式；启动早期（如配置目录不可写）语言资源可能尚未加载，
+            // LanguageHelper 的静态初始化会再次触发配置读取，必须回退到内置文案，否则弹不出错误框。
+            var title = "启动失败";
+            var format = "{0}失败\n\n错误信息：\n{1}\n\n详细信息：\n{2}";
+            try
+            {
+                var localizedTitle = LanguageHelper.GetLocalizedString("StartupErrorTitle");
+                if (!string.IsNullOrEmpty(localizedTitle) && localizedTitle != "StartupErrorTitle")
+                    title = localizedTitle;
 
-            var format = LanguageHelper.GetLocalizedString("StartupErrorMessage");
-            if (string.IsNullOrEmpty(format) || format == "StartupErrorMessage")
-                format = "{0}失败\n\n错误信息：\n{1}\n\n详细信息：\n{2}";
+                var localizedFormat = LanguageHelper.GetLocalizedString("StartupErrorMessage");
+                if (!string.IsNullOrEmpty(localizedFormat) && localizedFormat != "StartupErrorMessage")
+                    format = localizedFormat;
+            }
+            catch
+            {
+                // 语言资源尚未初始化时保持内置中文回退，确保错误原因仍可见。
+            }
 
             var message = string.Format(format, stage, exception.Message, exception);
 
