@@ -113,6 +113,23 @@ sealed class Program
             {
                 LoggerHelper.Error($"启动检查未完成原地升级计划失败：{ex.Message}", ex);
             }
+
+            // 当前实例选中的控制器声明了 permission_required（如 PC 客户端 Win32）且本进程未提权时，
+            // 在创建主窗口前自动请求 UAC 并以管理员身份重启；取消 UAC 不阻断启动，开始任务前还会再检查一次。
+            if (!TaskParamDump.IsRequested
+                && AppRuntime.IsNewInstance
+                && OperatingSystem.IsWindows()
+                && !AdminHelper.IsRunningAsAdministrator()
+                && AdminElevationPolicy.CurrentControllerRequiresAdministrator(AppContext.BaseDirectory, AppRuntime.RequestedInstance))
+            {
+                LoggerHelper.Info("当前实例的控制器需要管理员权限，正在以管理员身份重启");
+                if (AdminHelper.RestartAsAdministrator())
+                {
+                    AppRuntime.ReleaseMutex();
+                    return 0;
+                }
+                LoggerHelper.Warning("自动以管理员身份重启未成功，继续以当前权限启动");
+            }
 #if DEBUG
             // Debug must load freshly built managed assemblies from the output root.
             // Falling back to libs can silently run stale Markdown/UI binaries.

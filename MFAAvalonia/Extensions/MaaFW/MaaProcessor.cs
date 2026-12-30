@@ -1951,6 +1951,14 @@ public class MaaProcessor
         }
         try
         {
+            // 管理员权限检查放在 pretask 之前：未提权时先弹「需要管理员权限」重启对话框，
+            // 不让 PC 窗口分辨率预检先以 WinError 5 / 退出码 2 失败。
+            if (!CheckTargetProcessAdminPermission())
+            {
+                LoggerHelper.Warning("当前控制器需要管理员权限，已中止本次任务并提示重启");
+                AddLog("当前控制器需要管理员权限，请按提示以管理员身份重启后再开始任务", Brushes.OrangeRed, changeColor: false);
+                return (null, true, false);
+            }
             var preTaskExecuted = await RunPreTasksAsync(token);
             var shouldRefreshWin32Window = ViewModel is { CurrentController: MaaControllerTypes.Win32, CurrentDevice: not null }
                 && !ViewModel.IsCurrentWin32WindowValid();

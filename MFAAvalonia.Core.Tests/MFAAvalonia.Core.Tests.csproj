@@ -19,6 +19,7 @@
     <Compile Include="../MFAAvalonia/Helper/AtomicFileWriter.cs" Link="AtomicFileWriter.cs" />
     <Compile Include="../MFAAvalonia/Helper/WritableDirectoryProbe.cs" Link="WritableDirectoryProbe.cs" />
     <Compile Include="../MFAAvalonia/Helper/PretaskEnvironment.cs" Link="PretaskEnvironment.cs" />
+    <Compile Include="../MFAAvalonia/Helper/AdminElevationPolicy.cs" Link="AdminElevationPolicy.cs" />
     <Compile Include="../MFAAvalonia/Helper/DownloadStreamCopier.cs" Link="DownloadStreamCopier.cs" />
     <Compile Include="../MFAAvalonia/Helper/DeviceTargetGate.cs" Link="DeviceTargetGate.cs" />
     <Compile Include="../MFAAvalonia/Helper/EnumFlagsClamp.cs" Link="EnumFlagsClamp.cs" />
