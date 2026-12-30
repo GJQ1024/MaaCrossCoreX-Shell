@@ -79,6 +79,12 @@
                     <avalonia1:FluentIcon Icon="Folder" IconSize="Size16" IconVariant="Regular" />
                 </MenuItem.Icon>
             </MenuItem>
+            <MenuItem x:Name="TaskMenuExecutionPriority"
+                      Header="{markup:I18n {x:Static helper:LangKeys.TaskPriorityMenu}}">
+                <MenuItem.Icon>
+                    <avalonia1:FluentIcon Icon="ArrowSort" IconSize="Size16" IconVariant="Regular" />
+                </MenuItem.Icon>
+            </MenuItem>
             <Separator />
             <MenuItem x:Name="TaskMenuDelete"
                       Click="Delete"
@@ -1372,7 +1378,7 @@
                                                 Background="Transparent"
                                                 MinWidth="0"
                                                 VerticalAlignment="Center">
-                                        <Grid ColumnDefinitions="Auto,*"
+                                        <Grid ColumnDefinitions="Auto,Auto,*"
                                               Background="Transparent"
                                               MinWidth="0">
                                             <controls:DisplayIcon Grid.Column="0"
@@ -1381,7 +1387,24 @@
                                                                   IsVisible="{Binding HasIcon}"
                                                                   Margin="0,0,6,0"
                                                                   VerticalAlignment="Center" />
-                                            <TextBlock Grid.Column="1"
+                                            <Border Grid.Column="1"
+                                                    IsVisible="{Binding HasExecutionOrderIndex}"
+                                                    ToolTip.Tip="{markup:I18n {x:Static helper:LangKeys.TaskPriorityOrderTip}}"
+                                                    BorderBrush="{DynamicResource SukiLowText}"
+                                                    BorderThickness="1"
+                                                    CornerRadius="3"
+                                                    Height="14"
+                                                    MinWidth="18"
+                                                    Margin="0,0,5,0"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding ExecutionOrderText}"
+                                                           FontSize="10"
+                                                           Foreground="{DynamicResource SukiLowText}"
+                                                           TextAlignment="Center"
+                                                           VerticalAlignment="Center"
+                                                           Margin="3,0" />
+                                            </Border>
+                                            <TextBlock Grid.Column="2"
                                                        Text="{Binding Name}"
                                                        TextTrimming="CharacterEllipsis"
                                                        TextWrapping="NoWrap"

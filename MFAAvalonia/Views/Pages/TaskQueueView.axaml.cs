@@ -483,16 +483,22 @@ public partial class TaskQueueView : UserControl
             if (vm.TaskItemViewModels.Count == 0)
                 return;
 
-            // 找到当前任务在列表中的位置
-            int currentTaskIndex = vm.TaskItemViewModels.IndexOf(currentTaskViewModel);
+            // 「当前及后续」按**执行顺序**（执行优先级）取，而不是面板顺序：
+            // 面板顺序只决定未设置优先级任务的占位，执行顺序见 TaskExecutionPriorityLogic。
+            var taskItems = vm.TaskItemViewModels.Where(task => !task.IsResourceOptionItem).ToList();
+            var orderedTasks = TaskExecutionPriorityLogic.SortForExecution(
+                taskItems,
+                task => task.ExecutionPriority,
+                task => taskItems.IndexOf(task));
+            int currentTaskIndex = orderedTasks.IndexOf(currentTaskViewModel);
             // 若当前任务不在列表中，直接退出
             if (currentTaskIndex < 0)
                 return;
 
-            var currentTask = vm.TaskItemViewModels[currentTaskIndex];
+            var currentTask = currentTaskViewModel;
 
-            // 当前任务始终执行；后续任务仍然要求已勾选且支持当前资源包/控制器。
-            var tasksToRun = vm.TaskItemViewModels
+            // 当前任务始终执行；执行顺序中位于其后（含自己）的任务仍然要求已勾选且支持当前资源包/控制器。
+            var tasksToRun = orderedTasks
                 .Skip(currentTaskIndex)
                 .Where(task => (ReferenceEquals(task, currentTask) || task.IsChecked) && task.IsTaskSupported)
                 .ToList(); // 转为列表（避免枚举多次）
@@ -614,9 +620,10 @@ public partial class TaskQueueView : UserControl
         var canEdit = !isResourceOptionItem && Instances.RootViewModel.Idle;
 
         // 仅统计 MenuItem（不包含 Separator），顺序固定：
-        // 0 单独运行, 1 运行当前及后续勾选, 2 复制, 3 粘贴, 4 备注, 5 移动到分组, 6 删除
+        // 0 单独运行, 1 运行当前及后续勾选, 2 复制, 3 粘贴, 4 备注, 5 移动到分组,
+        // 6 执行优先级, 7 删除
         var items = menu.Items?.OfType<MenuItem>().ToList();
-        if (items is not { Count: >= 7 })
+        if (items is not { Count: >= 8 })
             return;
 
         items[0].IsEnabled = canRunNow;
@@ -626,9 +633,110 @@ public partial class TaskQueueView : UserControl
         items[4].IsEnabled = canEdit;
         items[5].IsEnabled = canEdit;
         items[6].IsEnabled = canEdit;
+        items[7].IsEnabled = canEdit;
 
         // P-164：「移动到分组」的子项按当前分组实时重建，组的增删改立刻反映出来。
         RebuildMoveToGroupMenu(items[5], currentItem);
+        // 执行优先级子项按当前执行顺序实时重建：置顶/上移等可用性依赖此刻的名次。
+        RebuildExecutionPriorityMenu(items[6], currentItem);
+    }
+
+    /// <summary>「执行优先级」子项携带的任务与操作。</summary>
+    private sealed record PriorityAction(DragItemViewModel Item, TaskExecutionPriorityLogic.Operation Operation);
+
+    private void RebuildExecutionPriorityMenu(MenuItem priorityMenuItem, DragItemViewModel? currentItem)
+    {
+        priorityMenuItem.Items.Clear();
+        var vm = DataContext as TaskQueueViewModel;
+        if (currentItem == null || currentItem.IsResourceOptionItem || vm == null)
+            return;
+
+        var tasks = vm.TaskItemViewModels.Where(model => !model.IsResourceOptionItem).ToList();
+        var index = tasks.IndexOf(currentItem);
+        if (index < 0)
+            return;
+
+        var priorities = tasks.Select(model => model.ExecutionPriority).ToList();
+        var canMoveUp = TaskExecutionPriorityLogic.CanMoveUp(priorities, index);
+        var canMoveDown = TaskExecutionPriorityLogic.CanMoveDown(priorities, index);
+
+        AddPriorityMenuItem(priorityMenuItem, LangKeys.TaskPriorityPinTop,
+            new PriorityAction(currentItem, TaskExecutionPriorityLogic.Operation.PinTop), canMoveUp);
+        AddPriorityMenuItem(priorityMenuItem, LangKeys.TaskPriorityMoveUp,
+            new PriorityAction(currentItem, TaskExecutionPriorityLogic.Operation.MoveUp), canMoveUp);
+        AddPriorityMenuItem(priorityMenuItem, LangKeys.TaskPriorityMoveDown,
+            new PriorityAction(currentItem, TaskExecutionPriorityLogic.Operation.MoveDown), canMoveDown);
+        AddPriorityMenuItem(priorityMenuItem, LangKeys.TaskPriorityPinBottom,
+            new PriorityAction(currentItem, TaskExecutionPriorityLogic.Operation.PinBottom), canMoveDown);
+        AddPriorityMenuItem(priorityMenuItem, LangKeys.TaskPriorityClear,
+            new PriorityAction(currentItem, TaskExecutionPriorityLogic.Operation.Clear), currentItem.HasExecutionPriority);
+
+        priorityMenuItem.Items.Add(new Separator());
+
+        var fixAllItem = new MenuItem
+        {
+            Header = LangKeys.TaskPriorityFixAll.ToLocalization(),
+            IsEnabled = tasks.Count > 0
+        };
+        fixAllItem.Click += FixAllTaskPriorities_OnClick;
+        priorityMenuItem.Items.Add(fixAllItem);
+
+        var clearAllItem = new MenuItem
+        {
+            Header = LangKeys.TaskPriorityClearAll.ToLocalization(),
+            IsEnabled = tasks.Any(model => model.HasExecutionPriority)
+        };
+        clearAllItem.Click += ClearAllTaskPriorities_OnClick;
+        priorityMenuItem.Items.Add(clearAllItem);
+    }
+
+    private void AddPriorityMenuItem(MenuItem parent, string langKey, PriorityAction action, bool isEnabled)
+    {
+        var item = new MenuItem
+        {
+            Header = langKey.ToLocalization(),
+            Tag = action,
+            IsEnabled = isEnabled
+        };
+        item.Click += TaskPriorityAction_OnClick;
+        parent.Items.Add(item);
+    }
+
+    private void TaskPriorityAction_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not MenuItem { Tag: PriorityAction action } || DataContext is not TaskQueueViewModel vm)
+            return;
+
+        switch (action.Operation)
+        {
+            case TaskExecutionPriorityLogic.Operation.PinTop:
+                vm.PinTaskToTopCommand.Execute(action.Item);
+                break;
+            case TaskExecutionPriorityLogic.Operation.MoveUp:
+                vm.MoveTaskUpCommand.Execute(action.Item);
+                break;
+            case TaskExecutionPriorityLogic.Operation.MoveDown:
+                vm.MoveTaskDownCommand.Execute(action.Item);
+                break;
+            case TaskExecutionPriorityLogic.Operation.PinBottom:
+                vm.PinTaskToBottomCommand.Execute(action.Item);
+                break;
+            case TaskExecutionPriorityLogic.Operation.Clear:
+                vm.ClearTaskPriorityCommand.Execute(action.Item);
+                break;
+        }
+    }
+
+    private void FixAllTaskPriorities_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is TaskQueueViewModel vm)
+            vm.FixAllTaskPrioritiesCommand.Execute(null);
+    }
+
+    private void ClearAllTaskPriorities_OnClick(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is TaskQueueViewModel vm)
+            vm.ClearAllTaskPrioritiesCommand.Execute(null);
     }
 
     #endregion

@@ -2327,4 +2327,13 @@
   <data name="TaskGroupRename" xml:space="preserve"><value>グループ名を変更</value></data>
   <data name="TaskGroupUngroup" xml:space="preserve"><value>グループ解除</value></data>
   <data name="TaskGroupUngrouped" xml:space="preserve"><value>未分類</value></data>
+  <data name="TaskPriorityMenu" xml:space="preserve"><value>実行優先度</value></data>
+  <data name="TaskPriorityPinTop" xml:space="preserve"><value>先頭へ</value></data>
+  <data name="TaskPriorityMoveUp" xml:space="preserve"><value>上へ</value></data>
+  <data name="TaskPriorityMoveDown" xml:space="preserve"><value>下へ</value></data>
+  <data name="TaskPriorityPinBottom" xml:space="preserve"><value>末尾へ</value></data>
+  <data name="TaskPriorityClear" xml:space="preserve"><value>優先度を解除</value></data>
+  <data name="TaskPriorityFixAll" xml:space="preserve"><value>現在の順序で固定</value></data>
+  <data name="TaskPriorityClearAll" xml:space="preserve"><value>優先度をすべてクリア</value></data>
+  <data name="TaskPriorityOrderTip" xml:space="preserve"><value>実行順</value></data>
 </root>

@@ -773,6 +773,12 @@ public partial class MaaInterface
         /// <summary>任务备注（仅配置文件使用，不影响接口定义）</summary>
         [JsonProperty("remark")] public string? Remark;
 
+        /// <summary>
+        /// 执行优先级（仅配置文件使用，不影响接口定义）。数值越小越先执行；
+        /// 未设置（null）时按任务在面板里的顺序占位，见 TaskExecutionPriorityLogic。
+        /// </summary>
+        [JsonProperty("priority")] public int? Priority { get; set; }
+
         /// <summary>任务入口，为 pipeline 中 Task 的名称</summary>
         [JsonProperty("entry")] public string? Entry;
 

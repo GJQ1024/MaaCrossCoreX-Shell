@@ -380,6 +380,15 @@ public static class LangKeys
 	public static readonly string TaskGroupUngroup = "TaskGroupUngroup";
 	public static readonly string TaskGroupUngrouped = "TaskGroupUngrouped";
 	public static readonly string TaskRemarkMenu = "TaskRemarkMenu";
+	public static readonly string TaskPriorityMenu = "TaskPriorityMenu";
+	public static readonly string TaskPriorityPinTop = "TaskPriorityPinTop";
+	public static readonly string TaskPriorityMoveUp = "TaskPriorityMoveUp";
+	public static readonly string TaskPriorityMoveDown = "TaskPriorityMoveDown";
+	public static readonly string TaskPriorityPinBottom = "TaskPriorityPinBottom";
+	public static readonly string TaskPriorityClear = "TaskPriorityClear";
+	public static readonly string TaskPriorityFixAll = "TaskPriorityFixAll";
+	public static readonly string TaskPriorityClearAll = "TaskPriorityClearAll";
+	public static readonly string TaskPriorityOrderTip = "TaskPriorityOrderTip";
 	public static readonly string TaskRemarkTitle = "TaskRemarkTitle";
 	public static readonly string TaskRename = "TaskRename";
 	public static readonly string TaskRenamePlaceholder = "TaskRenamePlaceholder";

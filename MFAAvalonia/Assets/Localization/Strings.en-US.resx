@@ -2365,4 +2365,13 @@ Update using this archive?</value>
   <data name="TaskGroupRename" xml:space="preserve"><value>Rename group</value></data>
   <data name="TaskGroupUngroup" xml:space="preserve"><value>Ungroup</value></data>
   <data name="TaskGroupUngrouped" xml:space="preserve"><value>Ungrouped</value></data>
+  <data name="TaskPriorityMenu" xml:space="preserve"><value>Execution priority</value></data>
+  <data name="TaskPriorityPinTop" xml:space="preserve"><value>Move to top</value></data>
+  <data name="TaskPriorityMoveUp" xml:space="preserve"><value>Move up</value></data>
+  <data name="TaskPriorityMoveDown" xml:space="preserve"><value>Move down</value></data>
+  <data name="TaskPriorityPinBottom" xml:space="preserve"><value>Move to bottom</value></data>
+  <data name="TaskPriorityClear" xml:space="preserve"><value>Clear priority</value></data>
+  <data name="TaskPriorityFixAll" xml:space="preserve"><value>Fix all to current order</value></data>
+  <data name="TaskPriorityClearAll" xml:space="preserve"><value>Clear all priorities</value></data>
+  <data name="TaskPriorityOrderTip" xml:space="preserve"><value>Execution order</value></data>
 </root>

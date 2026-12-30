@@ -747,7 +747,100 @@ public partial class TaskQueueViewModel : ViewModelBase, IDisposable
                     : ResolveTaskGroupLabel(group);
             item.IsGroupCollapsed = group != null && !IsTaskGroupExpanded(group);
         }
+
+        RefreshExecutionOrderIndices();
     }
+
+    /// <summary>
+    /// 按当前有效优先级刷新每个任务项的执行序号（1 起，按执行顺序）。
+    /// 任务增删、拖动、分组变化、优先级操作之后都要调用；资源设置项不参与（序号置 0）。
+    /// </summary>
+    public void RefreshExecutionOrderIndices()
+    {
+        var tasks = TaskItemViewModels.Where(model => !model.IsResourceOptionItem).ToList();
+        var priorities = tasks.Select(model => model.ExecutionPriority).ToList();
+        var ranks = TaskExecutionPriorityLogic.ComputeExecutionRanks(priorities);
+        for (var i = 0; i < tasks.Count; i++)
+            tasks[i].ExecutionOrderIndex = ranks[i];
+
+        foreach (var item in TaskItemViewModels)
+        {
+            if (item.IsResourceOptionItem)
+                item.ExecutionOrderIndex = 0;
+        }
+    }
+
+    #region 执行优先级
+
+    [RelayCommand]
+    private void PinTaskToTop(DragItemViewModel? item) =>
+        ApplyTaskPriorityOperation(item, TaskExecutionPriorityLogic.Operation.PinTop);
+
+    [RelayCommand]
+    private void MoveTaskUp(DragItemViewModel? item) =>
+        ApplyTaskPriorityOperation(item, TaskExecutionPriorityLogic.Operation.MoveUp);
+
+    [RelayCommand]
+    private void MoveTaskDown(DragItemViewModel? item) =>
+        ApplyTaskPriorityOperation(item, TaskExecutionPriorityLogic.Operation.MoveDown);
+
+    [RelayCommand]
+    private void PinTaskToBottom(DragItemViewModel? item) =>
+        ApplyTaskPriorityOperation(item, TaskExecutionPriorityLogic.Operation.PinBottom);
+
+    [RelayCommand]
+    private void ClearTaskPriority(DragItemViewModel? item) =>
+        ApplyTaskPriorityOperation(item, TaskExecutionPriorityLogic.Operation.Clear);
+
+    [RelayCommand]
+    private void FixAllTaskPriorities()
+    {
+        if (IsRunning) return;
+        var tasks = GetPriorityOrderedTasks();
+        var priorities = tasks.Select(model => model.ExecutionPriority).ToList();
+        ApplyTaskPriorities(tasks, TaskExecutionPriorityLogic.PinAllToCurrentOrder(priorities));
+    }
+
+    [RelayCommand]
+    private void ClearAllTaskPriorities()
+    {
+        if (IsRunning) return;
+        var tasks = GetPriorityOrderedTasks();
+        ApplyTaskPriorities(tasks, TaskExecutionPriorityLogic.ClearAll(tasks.Count));
+    }
+
+    private List<DragItemViewModel> GetPriorityOrderedTasks() =>
+        TaskItemViewModels.Where(model => !model.IsResourceOptionItem).ToList();
+
+    private void ApplyTaskPriorityOperation(DragItemViewModel? item, TaskExecutionPriorityLogic.Operation operation)
+    {
+        if (item == null || item.IsResourceOptionItem || IsRunning)
+            return;
+
+        var tasks = GetPriorityOrderedTasks();
+        var index = tasks.IndexOf(item);
+        if (index < 0)
+            return;
+
+        var priorities = tasks.Select(model => model.ExecutionPriority).ToList();
+        ApplyTaskPriorities(tasks, TaskExecutionPriorityLogic.ApplyOperation(priorities, index, operation));
+    }
+
+    private void ApplyTaskPriorities(List<DragItemViewModel> tasks, int?[] priorities)
+    {
+        for (var i = 0; i < tasks.Count && i < priorities.Length; i++)
+            tasks[i].ExecutionPriority = priorities[i];
+
+        if (!ConfigurationManager.IsSwitching)
+        {
+            Processor.InstanceConfiguration.SetValue(ConfigurationKeys.TaskItems,
+                BuildPersistableTaskItems(TaskItemViewModels));
+        }
+
+        RefreshExecutionOrderIndices();
+    }
+
+    #endregion
 
     /// <summary>
     /// 切换分组折叠状态（仅影响显示）。

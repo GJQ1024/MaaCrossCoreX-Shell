@@ -2288,4 +2288,13 @@
   <data name="TaskGroupRename" xml:space="preserve"><value>그룹 이름 바꾸기</value></data>
   <data name="TaskGroupUngroup" xml:space="preserve"><value>그룹 해제</value></data>
   <data name="TaskGroupUngrouped" xml:space="preserve"><value>미분류</value></data>
+  <data name="TaskPriorityMenu" xml:space="preserve"><value>실행 우선순위</value></data>
+  <data name="TaskPriorityPinTop" xml:space="preserve"><value>맨 위로</value></data>
+  <data name="TaskPriorityMoveUp" xml:space="preserve"><value>위로</value></data>
+  <data name="TaskPriorityMoveDown" xml:space="preserve"><value>아래로</value></data>
+  <data name="TaskPriorityPinBottom" xml:space="preserve"><value>맨 아래로</value></data>
+  <data name="TaskPriorityClear" xml:space="preserve"><value>우선순위 해제</value></data>
+  <data name="TaskPriorityFixAll" xml:space="preserve"><value>현재 순서로 고정</value></data>
+  <data name="TaskPriorityClearAll" xml:space="preserve"><value>모든 우선순위 지우기</value></data>
+  <data name="TaskPriorityOrderTip" xml:space="preserve"><value>실행 순서</value></data>
 </root>

@@ -185,10 +185,50 @@ public partial class DragItemViewModel : ObservableObject
 
             SetProperty(ref _interfaceItem, value);
             OnPropertyChanged(nameof(QueueGroupName));
+            OnPropertyChanged(nameof(ExecutionPriority));
+            OnPropertyChanged(nameof(HasExecutionPriority));
+            OnPropertyChanged(nameof(ExecutionOrderText));
             UpdateDisplayName();
             UpdateIconFromInterfaceItem();
         }
     }
+
+    /// <summary>
+    /// 执行优先级（读写 InterfaceItem.Priority）。数值越小越先执行；null 表示按面板顺序占位。
+    /// 只影响执行顺序，不改面板顺序与分组。
+    /// </summary>
+    [JsonIgnore]
+    public int? ExecutionPriority
+    {
+        get => InterfaceItem?.Priority;
+        set
+        {
+            if (InterfaceItem == null || InterfaceItem.Priority == value)
+                return;
+            InterfaceItem.Priority = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasExecutionPriority));
+        }
+    }
+
+    /// <summary>是否显式设置过执行优先级。</summary>
+    [JsonIgnore] public bool HasExecutionPriority => InterfaceItem?.Priority != null;
+
+    /// <summary>
+    /// 执行顺序号（1 起，按有效优先级排序后的名次）；0 表示不显示（未参与排序/资源设置项）。
+    /// 由 TaskQueueViewModel.RefreshExecutionOrderIndices 统一计算。
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ExecutionOrderText))]
+    [NotifyPropertyChangedFor(nameof(HasExecutionOrderIndex))]
+    [JsonIgnore]
+    private int _executionOrderIndex;
+
+    /// <summary>是否显示执行序号徽标。</summary>
+    [JsonIgnore] public bool HasExecutionOrderIndex => ExecutionOrderIndex > 0;
+
+    /// <summary>执行序号展示文本，例如「#3」。</summary>
+    [JsonIgnore] public string ExecutionOrderText => ExecutionOrderIndex > 0 ? $"#{ExecutionOrderIndex}" : string.Empty;
 
     /// <summary>
     /// 任务所属分组（取 interface.json 任务级 group 的第一项）。

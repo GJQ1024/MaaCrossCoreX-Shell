@@ -3844,6 +3844,8 @@ public class MaaProcessor
             if (dragItemViewModels == null)
             {
                 tasks = FilterExecutableTasks(ViewModel?.TaskItemViewModels);
+                // 执行顺序与面板顺序解绑：按执行优先级（未设置时按面板顺序占位）稳定排序。
+                tasks = SortByExecutionPriority(tasks);
                 // 上一轮队列被中止且仍有未完成任务时，从首个未完成任务续跑，
                 // 跳过的已完成任务在界面保留其完成徽标
                 tasks = FilterResumableTasks(tasks, out retainCompletedStates, out retainedCompletedTasks);
@@ -3851,6 +3853,9 @@ public class MaaProcessor
             else
             {
                 tasks = FilterExecutableTasks(dragItemViewModels, ignoreCheckedState);
+                // 指定子集启动（例如已按选项校验剔除非法任务）同样按执行优先级排序，
+                // 保证「单独运行」「运行当前及后续」与整队启动走同一套执行顺序。
+                tasks = SortByExecutionPriority(tasks);
                 // 指定子集启动（例如已按选项校验剔除非法任务）时，可选地复用队列续跑语义：
                 // 跳过近期已成功的任务，避免因为跳过非法任务而把整队重新跑一遍。
                 if (applyResumeFilter)
@@ -3931,6 +3936,41 @@ public class MaaProcessor
         {
             EndTaskRun(onlyStart);
         }
+    }
+
+    /// <summary>
+    /// 按执行优先级给候选任务排序（稳定）：有效优先级 = Priority ?? 面板下标 * 1000，
+    /// 面板下标取任务在 ViewModel.TaskItemViewModels 里按任务项（跳过资源设置项）计的下标。
+    /// 不在面板里的任务排在最后，按输入顺序保持稳定。
+    /// </summary>
+    private List<DragItemViewModel> SortByExecutionPriority(List<DragItemViewModel> tasks)
+    {
+        if (tasks.Count <= 1)
+            return tasks;
+
+        var panelIndices = new Dictionary<DragItemViewModel, int>();
+        var panelCount = 0;
+        var allTasks = ViewModel?.TaskItemViewModels;
+        if (allTasks != null)
+        {
+            foreach (var item in allTasks)
+            {
+                if (item.IsResourceOptionItem)
+                    continue;
+                panelIndices[item] = panelCount++;
+            }
+        }
+
+        var inputOrder = new Dictionary<DragItemViewModel, int>();
+        for (var i = 0; i < tasks.Count; i++)
+            inputOrder[tasks[i]] = i;
+
+        return TaskExecutionPriorityLogic.SortForExecution(
+            tasks,
+            task => task.ExecutionPriority,
+            task => panelIndices.TryGetValue(task, out var index)
+                ? index
+                : panelCount + inputOrder[task]);
     }
 
     private List<DragItemViewModel> FilterExecutableTasks(IEnumerable<DragItemViewModel>? source, bool ignoreCheckedState = false)
