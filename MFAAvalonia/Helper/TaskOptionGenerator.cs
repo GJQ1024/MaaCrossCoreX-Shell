@@ -424,17 +424,16 @@ public class TaskOptionGenerator(TaskQueueViewModel viewModel, Action saveConfig
                 }
                 if (maxWidth > 0)
                 {
-                    // 限制最大宽度不超过容器宽度减去按钮 Margin
-                    var containerWidth = container.Bounds.Width;
-                    if (containerWidth > 0)
+                    // 限制最大宽度不超过容器宽度减去按钮 Margin；
+                    // 容器尚未布局或过窄（扣掉 Margin 后 ≤0）时不夹取，绝不把 ≤0 赋给 MinWidth
+                    // （否则 Avalonia Layoutable.MinWidth 抛 ArgumentException）。
+                    if (TaskOptionEqualizeLogic.ComputeEqualizedMinWidth(maxWidth, container.Bounds.Width) is { } equalizedWidth)
                     {
-                        var btnMarginH = 2 + 6; // Margin Left + Right
-                        maxWidth = Math.Min(maxWidth, containerWidth - btnMarginH);
-                    }
-                    foreach (var child in wrapPanel.Children)
-                    {
-                        if (child is ToggleButton btn)
-                            btn.MinWidth = maxWidth;
+                        foreach (var child in wrapPanel.Children)
+                        {
+                            if (child is ToggleButton btn)
+                                btn.MinWidth = equalizedWidth;
+                        }
                     }
                 }
             }

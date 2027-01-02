@@ -36,6 +36,7 @@
     <Compile Include="../MFAAvalonia/Helper/TaskGroupDragLogic.cs" Link="TaskGroupDragLogic.cs" />
     <Compile Include="../MFAAvalonia/Helper/TaskGroupNamingLogic.cs" Link="TaskGroupNamingLogic.cs" />
     <Compile Include="../MFAAvalonia/Helper/TaskQueueLayoutLogic.cs" Link="TaskQueueLayoutLogic.cs" />
+    <Compile Include="../MFAAvalonia/Helper/TaskOptionEqualizeLogic.cs" Link="TaskOptionEqualizeLogic.cs" />
     <Compile Include="../MFAAvalonia/Helper/TaskExecutionPriorityLogic.cs" Link="TaskExecutionPriorityLogic.cs" />
     <Compile Include="../MFAAvalonia/Helper/ShopPageStatsStore.cs" Link="ShopPageStatsStore.cs" />
     <Compile Include="../MFAAvalonia/Helper/Updater/InPlaceUpdateModels.cs" Link="Updater/InPlaceUpdateModels.cs" />
